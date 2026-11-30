@@ -1,0 +1,724 @@
+<!doctype html>
+<!--
+  share-page template. Copy this file; keep the kit style block (id kit) and the kit script block (id kit-js)
+  byte-for-byte, and replace what is inside the main element with your content. Every component and its markup is in gallery.html; whole pages
+  of each kind are in examples/. Page-specific CSS goes in the page style block (id page) and is layout only:
+  never a new color, button, chip, table or card.
+  data-ste="off" on any element (it covers all descendants) marks text the writing check skips: quotes, foreign data, logs.
+  q, code, pre, .math and mermaid sources are skipped anyway. It has no visual effect.
+  Tokens mirror webterm style.css / video-bench board.css; change them together.
+-->
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Finch 设计稿 · 菜单栏壁纸轮换</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5/400.css">
+<style id="kit">
+:root,[data-theme=dark]{
+  color-scheme:dark;
+  --well:#111110;--paper:#161615;--paper-2:#1c1c1a;--paper-3:#20201e;
+  --ink:#ecebe4;--ink-2:#d6d4cb;--muted:#a3a198;--faint:#8a887f;--dim:#6f6d66;--ghost:#57554f;
+  --rule:#2a2926;--rule-2:#33322e;
+  --accent:#c96442;--accent-2:#d97757;--accent-wash:rgb(201 100 66/.12);--accent-line:rgb(201 100 66/.45);
+  --ok:#9cc27a;--warn:#d8a657;--err:#e0705f;
+  --sa:#8fb3d9;--sb:#d97757;--st:#3a3935;
+  --g1:#8fb3d9;--g2:#b9a6dc;--g3:#7fbfae;--g4:#c9b57a;
+}
+[data-theme=light]{
+  color-scheme:light;
+  --well:#f4f2ec;--paper:#faf9f5;--paper-2:#fffefb;--paper-3:#efece4;
+  --ink:#1f1e1b;--ink-2:#34322d;--muted:#5f5d56;--faint:#6f6d66;--dim:#86847b;--ghost:#a9a69c;
+  --rule:#e6e3da;--rule-2:#d8d4c9;
+  --accent:#c96442;--accent-2:#b5562f;--accent-wash:rgb(201 100 66/.10);--accent-line:rgb(201 100 66/.40);
+  --ok:#4f7a2c;--warn:#9a6b17;--err:#b8483a;
+  --sa:#3d6fa8;--sb:#c4613a;--st:#dcd8cd;
+  --g1:#3d6fa8;--g2:#6d55a3;--g3:#2f7f6d;--g4:#8a7330;
+}
+:root{
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,Monaco,monospace;
+  --sans:"Space Grotesk",ui-sans-serif,-apple-system,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+  --ease:cubic-bezier(.16,1,.3,1);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:56px}
+body{margin:0;background:var(--well);color:var(--ink-2);font:14px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent-2);text-decoration:none}a:hover{text-decoration:underline}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1.5px solid var(--accent-2);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* shell: top bar + rail + reading column */
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;height:40px;padding:0 18px;background:var(--paper);border-bottom:1px solid var(--rule);font:12px var(--mono);color:var(--dim);white-space:nowrap}
+.bar .t{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis}
+.bar .meta{margin-left:auto;display:flex;gap:14px;overflow:hidden}
+.bar .meta b{color:var(--ink-2);font-weight:400}
+.theme-btn{margin-left:8px;padding:2px 9px;border:1px solid var(--rule-2);border-radius:999px;color:var(--muted);font:11px var(--mono)}
+.theme-btn:hover{color:var(--accent-2);border-color:var(--accent-line)}
+.app{display:grid;grid-template-columns:208px minmax(0,1fr)}
+.rail{position:sticky;top:40px;height:calc(100dvh - 40px);overflow-y:auto;padding:16px 8px;background:var(--paper-2);border-right:1px solid var(--rule);scrollbar-width:none}
+.rail .h{padding:0 10px 6px;color:var(--dim);font:10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.rail a{position:relative;display:block;padding:5px 10px 5px 14px;border-radius:7px;color:var(--muted);font:12.5px/1.4 var(--sans)}
+.rail a small{display:block;color:var(--ghost);font:10.5px var(--mono)}
+.rail a:hover{background:var(--paper-3);color:var(--ink-2);text-decoration:none}
+.rail a[aria-current=true]{background:var(--accent-wash);color:var(--ink)}
+.rail a[aria-current=true]::before{content:"";position:absolute;left:4px;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--accent)}
+main{min-width:0;max-width:1180px;padding:28px 32px 96px}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}main{padding:20px 16px 72px}.bar .meta{display:none}
+  .rail{z-index:4;display:flex;gap:4px;height:auto;padding:6px 10px;border-right:0;border-bottom:1px solid var(--rule);overflow-x:auto;white-space:nowrap}
+  .rail .h,.rail a small{display:none}.rail a{flex:none;padding:3px 11px}.rail a[aria-current=true]::before{display:none}
+}
+
+/* type */
+h1{margin:0;color:var(--ink);font:600 24px/1.3 var(--sans);letter-spacing:-.015em}
+h2{margin:0;color:var(--ink);font:600 18px/1.35 var(--sans);letter-spacing:-.01em}
+h3{margin:24px 0 8px;color:var(--ink);font:600 14px var(--sans)}
+h4{margin:0 0 6px;color:var(--ink);font:600 13.5px var(--sans)}
+h1 small,h2 small,h3 small{margin-left:10px;color:var(--dim);font:400 12px var(--mono);letter-spacing:0}
+.lede{margin:8px 0 0;color:var(--muted);max-width:72ch}
+p{margin:10px 0;max-width:78ch}
+ul,ol{margin:10px 0;padding-left:22px;max-width:78ch}
+li{margin:3px 0}
+li::marker{color:var(--dim)}
+b,strong{color:var(--ink);font-weight:600}
+.eyebrow{margin:0 0 8px;color:var(--dim);font:10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.muted{color:var(--muted)}.src{color:var(--ghost);font:11px var(--mono)}
+.num,td.num,th.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--ok)}.up::before{content:"▲ ";font-size:.8em}
+.down{color:var(--err)}.down::before{content:"▼ ";font-size:.8em}
+.good{color:var(--ok)}.mid{color:var(--warn)}.bad{color:var(--err)}
+code,kbd{padding:1px 5px;font:12px var(--mono);color:var(--ink);background:var(--paper-3);border:1px solid var(--rule);border-radius:5px;overflow-wrap:anywhere}
+kbd{border-bottom-width:2px}
+.src code,small code,.kpi .l code,.kpi .d code,figcaption code,th code{padding:0 3px;font-size:inherit;border:0}
+blockquote{margin:12px 0;padding:2px 0 2px 14px;border-left:2px solid var(--rule-2);color:var(--muted);max-width:78ch}
+hr{margin:28px 0;border:0;border-top:1px solid var(--rule)}
+section.sec{margin-top:40px;padding-top:28px;border-top:1px solid var(--rule)}
+q{quotes:none}
+
+/* kpi cards */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:16px 0}
+.kpi{padding:12px 14px;background:var(--paper-2);border:1px solid var(--rule);border-radius:12px;min-width:0}
+.kpi .l{color:var(--dim);font:10.5px var(--mono);letter-spacing:.06em}
+.kpi .v{margin:4px 0 2px;color:var(--ink);font:600 22px/1.2 var(--sans);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.kpi .d{color:var(--faint);font:11px/1.5 var(--mono)}
+.kpi.a .v{color:var(--sa)}.kpi.b .v{color:var(--sb)}.kpi.t .v{color:var(--muted)}
+.kpi.hot{border-color:var(--accent-line);background:var(--accent-wash)}
+.kpi .meter{display:block;width:100%;margin:6px 0 0}
+.kpi .ci{display:block;--cw:100%;margin-top:6px}
+/* neutral groups g1..g4: splits, cohorts, series. Not good/bad, not A/B arms */
+.g1{--gc:var(--g1)}.g2{--gc:var(--g2)}.g3{--gc:var(--g3)}.g4{--gc:var(--g4)}
+.kpi:is(.g1,.g2,.g3,.g4) .v{color:var(--gc)}
+.badge:is(.g1,.g2,.g3,.g4){color:var(--gc);border-color:currentColor}
+.legend i:is(.g1,.g2,.g3,.g4){background:var(--gc)}
+
+/* callout */
+.callout{margin:16px 0;padding:12px 16px;background:var(--paper-2);border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:10px}
+.callout>b:first-child{display:block;margin-bottom:2px;color:var(--ink);font:600 13px var(--sans)}
+.callout p{margin:4px 0}.callout ul{margin:4px 0}
+.callout.ok{border-left-color:var(--ok)}.callout.warn{border-left-color:var(--warn)}.callout.err{border-left-color:var(--err)}.callout.note{border-left-color:var(--rule-2)}
+
+/* cards and grids */
+.card{padding:14px 16px;background:var(--paper-2);border:1px solid var(--rule);border-radius:12px;min-width:0}
+.card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin:12px 0}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
+
+/* tables */
+.tbl{margin:12px 0;border:1px solid var(--rule);border-radius:12px;overflow:auto;background:var(--paper)}
+table{width:100%;border-collapse:collapse;font:12.5px/1.5 var(--mono)}
+th{position:sticky;top:0;padding:8px 12px;text-align:left;font-weight:400;color:var(--dim);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;background:var(--paper-2);border-bottom:1px solid var(--rule);white-space:nowrap}
+th[data-sort]{cursor:pointer;user-select:none}
+th[data-sort]:hover{color:var(--ink-2)}
+th[aria-sort]{color:var(--accent-2)}
+th[aria-sort=ascending]::after{content:" ↑"}th[aria-sort=descending]::after{content:" ↓"}
+td{padding:9px 12px;border-top:1px solid var(--rule);vertical-align:top}
+tbody tr:first-child td{border-top:0}
+tbody tr:hover td{background:var(--paper-2)}
+tr.sel td{background:var(--accent-wash)}
+th.num,td.num{text-align:right;white-space:nowrap}
+td.prose{font:13px/1.6 var(--sans);color:var(--muted);min-width:260px}
+td small,.sub{display:block;color:var(--ghost);font:10.5px var(--mono)}
+td.who{color:var(--ink);min-width:130px}
+td.heat{background:color-mix(in srgb,var(--ok) calc(var(--v)*30%),transparent)}
+td.heat.neg{background:color-mix(in srgb,var(--err) calc(var(--v)*30%),transparent)}
+/* td.div: good vs bad around a midpoint, --d in -1..1 (-1 bad, 0 neutral, 1 good); td.na: no data */
+td.div{background-color:color-mix(in srgb,var(--err) calc(max(var(--d)*-1,0)*42%),transparent);background-image:linear-gradient(color-mix(in srgb,var(--ok) calc(max(var(--d),0)*42%),transparent),color-mix(in srgb,var(--ok) calc(max(var(--d),0)*42%),transparent))}
+td.na{color:var(--ghost);background:repeating-linear-gradient(135deg,transparent 0 5px,var(--paper-2) 5px 10px)}
+td.ok::before,td.no::before,td.warn::before{display:inline-block;width:16px;font-weight:600}
+td.ok::before{content:"✓";color:var(--ok)}td.no::before{content:"✗";color:var(--err)}td.warn::before{content:"!";color:var(--warn)}
+
+/* pills, chips, badges */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.chips button,.pill{display:inline-block;padding:4px 11px;font:12px/16px var(--sans);color:var(--muted);background:var(--paper-3);border:1px solid var(--rule-2);border-radius:999px;white-space:nowrap;transition:color 140ms,background 140ms,border-color 140ms}
+.chips button:hover,.chips button[aria-pressed=true],a.pill:hover{color:var(--accent-2);background:var(--accent-wash);border-color:var(--accent-line);text-decoration:none}
+.chips button .n{margin-left:5px;color:var(--ghost);font:10.5px var(--mono)}
+.badge{display:inline-block;padding:0 7px;border:1px solid var(--rule-2);border-radius:999px;color:var(--muted);font:10.5px/17px var(--mono);white-space:nowrap;vertical-align:1px}
+.badge.accent{color:var(--accent-2);background:var(--accent-wash);border-color:var(--accent-line)}
+.badge.ok{color:var(--ok);border-color:currentColor}.badge.warn{color:var(--warn);border-color:currentColor}.badge.err{color:var(--err);border-color:currentColor}
+
+/* verdict (pair pages): a = first arm, b = second arm, t = tie */
+.vd{display:inline-block;min-width:46px;padding:1px 9px;border-radius:999px;text-align:center;font:600 11.5px/18px var(--sans);color:var(--well)}
+.vd.a{background:var(--sa)}.vd.b{background:var(--sb)}
+.vd.t{color:var(--muted);background:none;box-shadow:inset 0 0 0 1px var(--rule-2)}
+.vd+small{white-space:nowrap}
+
+/* split bar: counts as one line, widths from --n */
+.split{display:flex;gap:2px;min-width:160px;height:10px}
+.split i{flex:var(--n) 0 0;border-radius:2px;background:var(--st)}
+.split i.a{background:var(--sa)}.split i.b{background:var(--sb)}
+.split-l{display:flex;justify-content:space-between;margin-top:3px;color:var(--ghost);font:10.5px var(--mono)}
+.split-l .a{color:var(--sa)}.split-l .b{color:var(--sb)}
+
+/* meter: one value on a track, --v in 0..1 */
+.meter{display:inline-block;width:96px;height:4px;margin-left:8px;border-radius:2px;background:var(--rule-2);vertical-align:middle;overflow:hidden}
+.meter::before{content:"";display:block;width:calc(var(--v)*100%);height:100%;background:var(--ok)}
+.meter.warn::before{background:var(--warn)}.meter.err::before{background:var(--err)}
+
+/* hbars: label · bar · value rows, --v in 0..1, .hot highlights one row */
+.hbars{display:grid;grid-template-columns:max-content minmax(80px,1fr) max-content;gap:7px 12px;align-items:center;margin:12px 0;font:12px var(--mono)}
+.hbars .k{color:var(--muted)}
+.hbars .t{position:relative;height:8px;border-radius:2px;background:var(--rule)}
+/* reference line on every bar: style="--ref:.983" on .hbars (same 0..1 scale as --v) */
+.hbars[style*="--ref"] .t::after{content:"";position:absolute;top:-4px;bottom:-4px;left:calc(var(--ref)*100%);width:0;border-left:1.5px dashed var(--ink-2);opacity:.75}
+.hbars .t i{display:block;width:calc(var(--v)*100%);height:100%;border-radius:2px;background:var(--faint)}
+.hbars .hot .t i,.hbars .t.hot i{background:var(--accent)}
+.hbars .v{text-align:right;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.hbars .t:is(.g1,.g2,.g3,.g4) i{background:var(--gc)}
+/* baseline row (ceiling, human agreement): put .base on its .k, .t and .v */
+.hbars .base{color:var(--dim)}
+.hbars .t.base i{background:repeating-linear-gradient(90deg,var(--faint) 0 5px,transparent 5px 8px)}
+
+/* ci: interval with a point and a zero line (forest plot). Set --min/--max once on a parent (table or .tbl),
+   --lo/--hi/--x per cell. The kit colors it: .pos above 0, .neg below 0, .cross spans 0. */
+.ci{position:relative;display:inline-block;width:var(--cw,180px);height:16px;vertical-align:middle;color:var(--faint)}
+.ci::before{content:"";position:absolute;top:0;bottom:0;left:calc((0 - var(--min)) / (var(--max) - var(--min)) * 100%);border-left:1px dashed var(--rule-2)}
+.ci i{position:absolute;top:7px;height:2px;border-radius:1px;background:currentColor;left:calc((var(--lo) - var(--min)) / (var(--max) - var(--min)) * 100%);width:calc((var(--hi) - var(--lo)) / (var(--max) - var(--min)) * 100%)}
+.ci i::after{content:"";position:absolute;top:-3px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:currentColor;left:calc((var(--x) - var(--lo)) / (var(--hi) - var(--lo)) * 100%)}
+.ci.pos{color:var(--ok)}.ci.neg{color:var(--err)}.ci.cross{color:var(--ghost)}
+
+/* dots: one cell per dimension; .dots.h is the header row */
+.dots{display:grid;grid-template-columns:repeat(var(--k,8),22px);gap:2px;align-items:center}
+.dots i{justify-self:center;width:10px;height:10px;border-radius:50%;background:var(--st)}
+.dots i.a{background:var(--sa)}.dots i.b{background:var(--sb)}
+.dots.h span{justify-self:center;color:var(--dim);font:10px/1.2 var(--sans)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0;color:var(--dim);font:11px var(--mono)}
+.legend i{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;background:var(--st);vertical-align:-1px}
+.legend i.a{background:var(--sa)}.legend i.b{background:var(--sb)}
+
+/* math: <span class="math">TeX</span> inline, <div class="math">TeX</div> display; KaTeX loads on demand */
+.math{font-family:"Times New Roman",serif;font-style:italic;color:var(--ink)}
+div.math{margin:12px 0;padding:10px 14px;overflow-x:auto;text-align:center;background:var(--paper);border:1px solid var(--rule);border-radius:10px}
+.math .katex{font-size:1.08em;font-style:normal}
+
+/* cites: <span class="cite" data-src="docs/x.md §2"></span> becomes a numbered mark; the list goes to ol.refs
+   (add <section class="sec" id="refs" data-toc="出处"><h2>出处</h2><ol class="refs"></ol></section>, or the kit appends one) */
+sup.fn{margin-left:1px;font:10px var(--mono)}
+sup.fn a{color:var(--accent-2)}
+ol.refs{margin:10px 0;padding-left:28px;max-width:none;color:var(--muted);font:11.5px/1.65 var(--mono)}
+ol.refs li{padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+ol.refs li:target{background:var(--accent-wash)}
+
+/* kv */
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:12px 0;padding:12px 14px;background:var(--paper-2);border:1px solid var(--rule);border-radius:12px;font:12px var(--mono)}
+.kv dt{color:var(--dim)}.kv dd{margin:0;color:var(--ink-2);font:13px/1.6 var(--sans);overflow-wrap:anywhere}
+
+/* steps, timeline, checks, tree */
+ol.steps{list-style:none;counter-reset:s;margin:14px 0;padding:0}
+ol.steps>li{position:relative;margin:0;padding:0 0 16px 38px;counter-increment:s}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:1px;width:24px;height:24px;border:1px solid var(--rule-2);border-radius:50%;background:var(--paper-3);color:var(--ink-2);font:11px/22px var(--mono);text-align:center}
+ol.steps>li:not(:last-child)::after{content:"";position:absolute;left:12px;top:29px;bottom:3px;width:1px;background:var(--rule-2)}
+ol.steps>li.done::before{content:"✓";color:var(--ok);border-color:var(--ok)}
+ol.steps>li.now::before{color:var(--accent-2);border-color:var(--accent-line);background:var(--accent-wash)}
+ol.steps>li>b:first-child{display:block}
+ol.timeline{list-style:none;margin:14px 0 14px 6px;padding:0;border-left:1px solid var(--rule-2)}
+ol.timeline>li{position:relative;margin:0;padding:0 0 16px 22px}
+ol.timeline>li::before{content:"";position:absolute;left:-5px;top:8px;width:9px;height:9px;border:1px solid var(--rule-2);border-radius:50%;background:var(--paper-3)}
+ol.timeline>li.now::before{background:var(--accent);border-color:var(--accent)}
+ol.timeline>li.done::before{background:var(--ok);border-color:var(--ok)}
+ol.timeline time{display:block;color:var(--dim);font:11px var(--mono)}
+ul.checks{list-style:none;margin:10px 0;padding:0}
+ul.checks>li{position:relative;margin:0;padding:3px 0 3px 24px}
+ul.checks>li::before{content:"○";position:absolute;left:2px;top:3px;color:var(--ghost);font:12px/1.7 var(--mono)}
+ul.checks>li.ok::before{content:"✓";color:var(--ok)}ul.checks>li.no::before{content:"✗";color:var(--err)}ul.checks>li.warn::before{content:"!";color:var(--warn);left:5px}
+/* rules: do / don't. Write the action itself after the label: 不要 + "跑 holdout", not "不跑 holdout" */
+ul.rules{list-style:none;margin:10px 0;padding:0}
+ul.rules>li{position:relative;margin:0;padding:3px 0 3px 44px}
+ul.rules>li::before{position:absolute;left:0;top:6px;width:34px;border-radius:999px;text-align:center;font:600 10.5px/17px var(--sans);box-shadow:inset 0 0 0 1px currentColor}
+ul.rules>li.do::before{content:"要";color:var(--ok)}ul.rules>li.dont::before{content:"不要";color:var(--err)}
+ul.tree,ul.tree ul{list-style:none;margin:0;padding:0}
+ul.tree{margin:12px 0;padding:10px 14px;max-width:none;background:var(--paper);border:1px solid var(--rule);border-radius:10px;font:12px/1.75 var(--mono);color:var(--ink-2)}
+ul.tree ul{margin-left:6px;padding-left:14px;border-left:1px solid var(--rule)}
+ul.tree li{margin:0}
+ul.tree small{margin-left:10px;color:var(--ghost);font:inherit}
+ul.tree .add{color:var(--ok)}ul.tree .add::before{content:"+ "}
+ul.tree .del{color:var(--err);text-decoration:line-through}
+ul.tree .mod{color:var(--warn)}ul.tree .mod::before{content:"~ "}
+
+/* options: side-by-side choices, .rec = the recommended one */
+.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:12px 0}
+.opt{position:relative;padding:14px 16px;background:var(--paper-2);border:1px solid var(--rule);border-radius:12px}
+.opt>:last-child{margin-bottom:0}
+.opt.rec{border-color:var(--accent-line);background:var(--accent-wash)}
+.opt.rec::after{content:"推荐";position:absolute;top:12px;right:12px;padding:0 7px;border:1px solid var(--accent-line);border-radius:999px;color:var(--accent-2);font:10.5px/17px var(--mono)}
+.opt .cost{color:var(--dim);font:11px var(--mono)}
+
+/* tabs: .tabs > .tablist button + .tabpanel, matched by order */
+.tabs{margin:12px 0}
+.tablist{display:flex;gap:2px;border-bottom:1px solid var(--rule);overflow-x:auto}
+.tablist button{margin-bottom:-1px;padding:7px 14px;color:var(--muted);font:12.5px var(--sans);border-bottom:2px solid transparent;white-space:nowrap}
+.tablist button:hover{color:var(--ink-2)}
+.tablist button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.tabpanel{padding-top:4px}
+
+/* media: video / image cards; --ar sets the frame (9/16 default), .win marks the pick */
+.media{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--w,180px),1fr));gap:10px;margin:12px 0}
+.media figure{margin:0;background:var(--paper-2);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
+.media video,.media img,.media .ph{display:block;width:100%;aspect-ratio:var(--ar,9/16);object-fit:cover;background:#000}
+.media .ph{display:grid;place-items:center;background:repeating-linear-gradient(135deg,var(--paper-3) 0 10px,var(--paper-2) 10px 20px);color:var(--ghost);font:11px var(--mono)}
+.media figcaption{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--muted);font:11.5px/1.4 var(--mono)}
+.media figcaption .vd{margin-left:auto}
+.media figure.win{border-color:var(--accent-line)}
+@media (max-width:480px){.media{--w:140px}}
+
+/* folded blocks */
+details.fold{margin:12px 0;border:1px solid var(--rule);border-radius:12px;background:var(--paper)}
+details.fold>summary{display:flex;align-items:baseline;gap:10px;padding:10px 14px;cursor:pointer;list-style:none;color:var(--ink-2);font:600 13px var(--sans)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"▸";color:var(--dim);font:11px var(--mono);transition:transform 140ms var(--ease)}
+details.fold[open]>summary::before{transform:rotate(90deg)}
+details.fold>summary small{color:var(--dim);font:400 11px var(--mono)}
+details.fold>.body{padding:0 14px 12px}
+details.fold>.tbl{margin:0;border:0;border-top:1px solid var(--rule);border-radius:0 0 12px 12px}
+details.q>summary{cursor:pointer;list-style:none;color:var(--muted)}
+details.q>summary::-webkit-details-marker{display:none}
+details.q>summary .more{margin-left:4px;color:var(--accent-2);font:10.5px var(--mono)}
+details.q[open]>summary .more{display:none}
+
+/* code: <figure class="code"><figcaption>file</figcaption><pre data-ln data-hl="3,5-7"><code class="language-py">…
+   diff: <pre class="diff"> with raw unified diff; lines are classed by their first character */
+pre{margin:12px 0;padding:12px 14px;overflow:auto;font:12px/1.65 var(--mono);color:var(--ink-2);background:var(--paper);border:1px solid var(--rule);border-radius:10px;tab-size:4}
+pre code{padding:0;background:none;border:0;font:inherit;color:inherit}
+figure.code{margin:12px 0;border:1px solid var(--rule);border-radius:10px;background:var(--paper);overflow:hidden}
+figure.code>figcaption{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 12px;background:var(--paper-2);border-bottom:1px solid var(--rule);color:var(--muted);font:11.5px var(--mono)}
+figure.code>figcaption .r{margin-left:auto;color:var(--ghost)}
+figure.code>figcaption .copy{padding:1px 8px;border:1px solid var(--rule-2);border-radius:999px;color:var(--dim);font:10.5px var(--mono)}
+figure.code>figcaption .copy:hover{color:var(--accent-2);border-color:var(--accent-line)}
+figure.code>pre{margin:0;border:0;border-radius:0}
+pre .l{display:block;margin:0 -14px;padding:0 14px}
+pre[data-ln]{counter-reset:ln var(--ln0,0)}
+pre[data-ln] .l::before{counter-increment:ln;content:counter(ln);display:inline-block;width:3.5ch;margin-right:14px;color:var(--ghost);text-align:right;user-select:none}
+pre .l.hl{background:var(--accent-wash);box-shadow:inset 2px 0 var(--accent)}
+pre.diff .l.add{background:color-mix(in srgb,var(--ok) 13%,transparent);color:var(--ink)}
+pre.diff .l.del{background:color-mix(in srgb,var(--err) 13%,transparent);color:var(--ink-2)}
+pre.diff .l.add::first-letter{color:var(--ok)}pre.diff .l.del::first-letter{color:var(--err)}
+pre.diff .l.hunk{color:var(--dim);background:var(--paper-2)}
+pre.diff .l.file{color:var(--ink);font-weight:600}
+.hljs-keyword,.hljs-built_in,.hljs-selector-tag{color:var(--accent-2)}
+.hljs-string,.hljs-regexp,.hljs-attr-value{color:var(--ok)}
+.hljs-number,.hljs-literal{color:var(--warn)}
+.hljs-comment,.hljs-quote{color:var(--dim);font-style:italic}
+.hljs-title,.hljs-section{color:var(--sa)}
+.hljs-attr,.hljs-attribute,.hljs-variable,.hljs-params{color:var(--ink)}
+.hljs-meta,.hljs-tag{color:var(--faint)}
+
+/* diagrams: mermaid source in <pre class="mermaid"> inside figure.dia; the kit loads and themes it */
+figure.dia{margin:12px 0;padding:16px;background:var(--paper);border:1px solid var(--rule);border-radius:12px;overflow:auto}
+figure.dia figcaption{margin-top:10px;color:var(--dim);font:11px var(--mono)}
+figure.dia.scroll figcaption::after{content:" · 图较宽，可横向滚动"}
+pre.mermaid{margin:0;padding:0;border:0;background:none;text-align:center;color:transparent;white-space:pre}
+pre.mermaid[data-done]{color:var(--muted);text-align:left}
+pre.mermaid[data-done]:has(svg){text-align:center}
+
+td code,th code{white-space:nowrap;overflow-wrap:normal}
+.foot{margin-top:56px;padding-top:14px;border-top:1px solid var(--rule);color:var(--ghost);font:11px var(--mono)}
+@media print{.bar,.rail,.chips,.theme-btn,.copy{display:none}.app{display:block}}
+</style>
+<style id="page">/* layout only */</style>
+</head>
+<body>
+
+<header class="bar">
+  <span class="t">Finch 设计稿</span>
+  <span class="meta"><span>来源 <b>Claude + Codex</b></span><span><b>2026-11-29</b></span></span>
+  <button class="theme-btn" type="button" data-theme-toggle>☾ / ☀</button>
+</header>
+
+<div class="app">
+<nav class="rail" aria-label="目录"></nav>
+<main>
+
+<p class="eyebrow">设计稿 · 待确认</p>
+<h1>Finch：用自己的照片轮换壁纸</h1>
+<p class="lede">macOS 菜单栏应用，开源，MIT 协议。本页是 Claude 和 Codex 各出一份方案后合并的结果，请确认第 7 节的 6 个决定。</p>
+
+<div class="callout"><b>结论</b><p>v1 只做五件事：加目录和照片相册、在菜单里勾选来源、定时切换和暂停、给当前壁纸标星、上一张和下一张。</p><p>界面只有一个原生菜单和一个设置窗口。唯一的硬伤是多空间：系统没有“所有空间”的接口，只能切到哪个空间补到哪个空间。</p></div>
+
+<div class="kpis">
+<div class="kpi"><div class="l">界面</div><div class="v">1 菜单 + 1 窗口</div><div class="d">原生 NSMenu</div></div>
+<div class="kpi"><div class="l">来源类型</div><div class="v">3</div><div class="d">目录 · 照片相册 · 已标星</div></div>
+<div class="kpi"><div class="l">最低系统</div><div class="v">macOS 14</div><div class="d">开发机 26.6.2</div></div>
+<div class="kpi hot"><div class="l">待你决定</div><div class="v">6 项</div><div class="d">见第 7 节</div></div>
+</div>
+
+<section class="sec" id="feature" data-toc="功能范围">
+<h2>功能范围<small>v1 做什么，不做什么</small></h2>
+<ul class="rules">
+<li class="do">来源：任意多个本地目录（含子目录）和“照片”App 的相册</li>
+<li class="do">在菜单里勾选来源，可多选，勾选的来源合并成一个随机池</li>
+<li class="do">定时切换：1、5、15、30、60 分钟或每天，间隔在菜单里改</li>
+<li class="do">暂停：停在当前这张，重启后仍然暂停</li>
+<li class="do">给当前壁纸标星；“已标星”本身是一个可勾选的来源</li>
+<li class="do">上一张、下一张、在访达或“照片”中显示当前照片</li>
+<li class="do">外接盘拔掉时来源标为离线，插回后自动恢复</li>
+<li class="dont">做在线图库、视频壁纸、图片编辑、RAW 解码</li>
+<li class="dont">做缩略图浏览墙、每个空间或每个显示器各用一套来源</li>
+<li class="dont">做“不再显示这张”的黑名单、自动更新器、云同步</li>
+</ul>
+<p class="src">格式：JPEG、HEIC、PNG、TIFF。“上一张”是 Claude 加的，Codex 原方案不含历史；理由是错过一张好图时要能退回去标星。</p>
+</section>
+
+<section class="sec" id="menu" data-toc="菜单栏界面">
+<h2>菜单栏界面<small>点击菜单栏图标后看到的内容</small></h2>
+<figure class="code" data-ste="off"><figcaption>菜单示意 · 文件名和数量是示例数据</figcaption><pre>
+┌──────────────────────────────────────────┐
+│ ┌────────┐  DSC06033_Leica-Vintage-14    │
+│ │ 缩略图 │  evening grosbeak             │
+│ └────────┘  12 分钟后切换                │
+├──────────────────────────────────────────┤
+│ ☆ 标星                              ⌃⌥S  │
+│   下一张                            ⌃⌥→  │
+│   上一张                            ⌃⌥←  │
+│   在访达中显示                           │
+├──────────────────────────────────────────┤
+│   暂停自动切换                      ⌃⌥P  │
+│   切换间隔                             ▸ │  → 1 / 5 / 15 / 30 / 60 分钟 / 每天
+├──────────────────────────────────────────┤
+│ ✓ ★ 已标星                           23  │
+│ ✓ evening grosbeak                   15  │
+│ ✓ 风景                              412  │
+│   人物                              188  │
+│   照片 · 2026 冰岛                   96  │
+│   鸟类（离线）                           │
+│   只用这一个                           ▸ │
+├──────────────────────────────────────────┤
+│   添加目录…                              │
+│   设置…                             ⌘,   │
+│   退出 Finch                        ⌘Q   │
+└──────────────────────────────────────────┘
+</pre></figure>
+<dl class="kv">
+<dt>顶部</dt><dd>当前照片的缩略图、文件名、所属来源、下次切换时间。暂停时第三行显示“已暂停”。</dd>
+<dt>来源列表</dt><dd>直接放在主菜单，不藏进子菜单。点一下勾选或取消，右侧是照片数。</dd>
+<dt>只用这一个</dt><dd>子菜单列出全部来源，点一个就取消其余勾选。用于“今天只看鸟”。</dd>
+<dt>菜单栏图标</dt><dd>一只雀的单色轮廓；暂停时图标变淡。</dd>
+<dt>来源很多时</dt><dd>超过 12 个，列表改放进“来源”子菜单。</dd>
+<dt>快捷键</dt><dd>图中按键只是示意，默认不绑定。</dd>
+</dl>
+<p class="src">Codex 建议纯 NSMenu、来源放子菜单、不要缩略图。Claude 保留 NSMenu，但加了缩略图头部并把来源提到主菜单：标星前要知道是哪张，切来源是最常用的操作。</p>
+</section>
+
+<section class="sec" id="settings" data-toc="设置窗口">
+<h2>设置窗口<small>两个标签页</small></h2>
+<div class="grid2">
+<div class="card"><h4>来源</h4>
+<ul>
+<li>来源列表：名称、路径或相册名、照片数、状态（正常、离线、无权限）</li>
+<li>添加目录：选择面板可一次多选</li>
+<li>添加照片相册：首次使用时才申请“照片”权限</li>
+<li>重命名、移除、重新扫描</li>
+<li>移除来源不会删除任何照片</li>
+</ul></div>
+<div class="card"><h4>通用</h4>
+<ul>
+<li>登录时启动</li>
+<li>显示方式：填满（默认）或完整显示</li>
+<li>竖幅照片：跳过（默认）或照常显示</li>
+<li>下载仅存于 iCloud 的照片：默认关</li>
+<li>全局快捷键：标星、下一张、上一张、暂停</li>
+<li>缓存占用和“清理缓存”按钮</li>
+</ul></div>
+</div>
+<p class="src">Codex 建议默认“完整显示”以免裁掉鸟和人。Claude 改为默认“填满”并跳过竖幅。3:2 横图在 16:9 屏上只裁掉约 16% 高度。留黑边的壁纸观感更差。</p>
+</section>
+
+<section class="sec" id="interaction" data-toc="交互规则">
+<h2>交互规则<small>每个动作的确切含义</small></h2>
+<div class="tbl"><table>
+<thead><tr><th>动作</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>勾选或取消来源</td><td>只影响下一次选图，当前壁纸不变。</td></tr>
+<tr><td>全部取消勾选</td><td>停在当前这张，顶部显示“没有可用来源”。</td></tr>
+<tr><td>标星</td><td>记录这张照片的引用，不复制文件，也不改“照片”App 里的个人收藏。再点一次取消。</td></tr>
+<tr><td>来源被移除</td><td>其中已标星的照片仍留在“已标星”里。</td></tr>
+<tr><td>暂停</td><td>一直停在当前这张，重启后仍暂停。暂停时“下一张”仍可用。</td></tr>
+<tr><td>继续</td><td>从头计一个完整间隔，不立即换图。</td></tr>
+<tr><td>下一张</td><td>立刻换图，并重新计时。</td></tr>
+<tr><td>上一张</td><td>退回最近 20 张历史中的上一张。</td></tr>
+<tr><td>选图顺序</td><td>洗牌式随机：池里每张都出现一次后才重复。同一张在多个来源里只算一次。</td></tr>
+<tr><td>电脑睡眠后唤醒</td><td>最多换一张，不补播错过的次数。</td></tr>
+<tr><td>外接盘拔出</td><td>来源标“离线”，配置和标星保留。当前壁纸有本地副本，不会变黑。其余来源照常轮换。</td></tr>
+<tr><td>外接盘插回</td><td>自动识别并重新扫描，不用重新添加。</td></tr>
+<tr><td>首次启动</td><td>菜单只有“添加目录…”和一句引导。没有引导向导。</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="sec" id="spaces" data-toc="多空间问题">
+<h2>多空间问题<small>唯一绕不过去的系统限制</small></h2>
+<div class="callout warn"><b>实测结论</b><p>在 macOS 26.6.2 上，系统接口只能换当前空间的壁纸。调用后“在所有空间中显示”会被关掉。</p><p>参考的 3 个开源项目都用同一个接口，都没有处理空间切换。</p></div>
+<div class="options">
+<div class="opt rec"><b>A · 切到哪补到哪</b><p>Finch 记住“应该显示哪张”。切换空间时收到系统通知，立刻把那张补设到新空间。</p><p class="cost">代价：进入一个久未访问的空间时，旧壁纸会闪一下；Finch 必须在运行</p></div>
+<div class="opt"><b>B · 桌面层窗口</b><p>在所有空间的桌面层铺一个窗口来显示照片，不碰系统壁纸。Plash 用这种方式显示网页。</p><p class="cost">代价：调度中心、锁屏、菜单栏取色仍是系统壁纸；多占内存；和桌面小组件的层级要处理</p></div>
+</div>
+<p>建议先做 A。开工第一步就做一个只有“下一张”的原型，在两个空间之间实测闪动程度。如果不能接受，再换 B。</p>
+<p class="src">实测见本机 Index.plist 在调用前后的变化；参考项目结论来自 Codex 读 reference/ 目录的结果。闪动程度尚未实测。Wallper 自称能恢复空间壁纸，但没有公开源码可验证。</p>
+</section>
+
+<section class="sec" id="arch" data-toc="技术方案">
+<h2>技术方案<small>怎么实现</small></h2>
+<figure class="dia">
+<pre class="mermaid">flowchart LR
+  M[菜单栏菜单] --&gt; S[调度器]
+  W[设置窗口] --&gt; L[来源库]
+  L --&gt; S
+  F[目录扫描] --&gt; L
+  P[照片相册] --&gt; L
+  S --&gt; C[本地副本缓存]
+  C --&gt; A[壁纸应用器]
+  N[空间切换通知] --&gt; A</pre>
+<figcaption>模块和数据流向</figcaption>
+</figure>
+<dl class="kv">
+<dt>语言和界面</dt><dd>Swift。菜单用 AppKit 的 NSStatusItem 和 NSMenu，设置窗口用 SwiftUI。</dd>
+<dt>存储</dt><dd>一个 JSON 文件，放在 Application Support/Finch：来源、勾选状态、标星、间隔、是否暂停、当前照片、最近 20 张。</dd>
+<dt>目录访问</dt><dd>保存书签而不是路径字符串，外接盘重新挂载后仍能找到。</dd>
+<dt>照片相册</dt><dd>PhotoKit。添加第一个相册时才申请权限。选中某张时导出一份到本地缓存再设为壁纸。</dd>
+<dt>本地副本</dt><dd>当前这张始终保留一份副本，缓存有上限并自动清理。</dd>
+<dt>沙盒</dt><dd>不启用沙盒，这样可以读任意目录。因此不上 Mac App Store。</dd>
+<dt>第三方依赖</dt><dd>无。全局快捷键直接用系统的 Carbon 热键接口实现。</dd>
+<dt>分发</dt><dd>GitHub Releases 提供 DMG，另加 Homebrew cask。</dd>
+<dt>许可证</dt><dd>MIT。Spice（非商用许可）、Wallper（保留所有权利）、Plash（无许可文件）只看思路，不抄代码。</dd>
+</dl>
+<details class="fold">
+<summary>参考项目清单 <small>已克隆到 reference/</small></summary>
+<div class="tbl"><table>
+<thead><tr><th>项目</th><th>许可</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td>Spice</td><td class="no">PolyForm Noncommercial</td><td>功能和交互参考：收藏、暂停、快捷键</td></tr>
+<tr><td>wallper-app</td><td class="no">保留所有权利</td><td>只有说明文档，没有源码</td></tr>
+<tr><td>Plash</td><td class="warn">无许可文件</td><td>桌面层窗口思路</td></tr>
+<tr><td>macos-wallpaper</td><td class="ok">MIT</td><td>设置壁纸的写法，可复用</td></tr>
+<tr><td>Wally</td><td class="ok">MIT</td><td>2017 年的旧项目，参考价值低</td></tr>
+<tr><td>desktoppr</td><td class="ok">Apache-2.0</td><td>设置壁纸和缩放选项的写法</td></tr>
+</tbody></table></div>
+<p class="src">John's Background Switcher 是闭源付费应用，没有可下载的源码，只参考了它的商店说明。</p>
+</details>
+</section>
+
+<section class="sec" id="decide" data-toc="请你确认">
+<h2>请你确认<small>6 个决定，每项都有建议</small></h2>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>问题</th><th>建议</th><th>另一种选择</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td>来源要不要再分组</td><td>不分组。一个目录或一个相册就是一个来源，分类靠你在访达里的目录结构。</td><td>Codex 方案：命名“集合”，一个集合装多个目录和相册。</td></tr>
+<tr><td class="num">2</td><td>多空间策略</td><td>A：切到哪补到哪，先做原型实测。</td><td>B：桌面层窗口。</td></tr>
+<tr><td class="num">3</td><td>菜单顶部要不要缩略图</td><td>要。</td><td>纯文字菜单，更简单。</td></tr>
+<tr><td class="num">4</td><td>全局快捷键进不进 v1</td><td>进，默认不绑定按键，由你在设置里录。</td><td>v1 不做，只用菜单。</td></tr>
+<tr><td class="num">5</td><td>默认显示方式</td><td>填满，并跳过竖幅照片。</td><td>完整显示，留边。</td></tr>
+<tr><td class="num">6</td><td>签名和分发</td><td>你若有 Apple 开发者账号，就签名并公证；没有则先发未签名版，说明里写打开方法。</td><td>—</td></tr>
+</tbody></table></div>
+<div class="callout note"><b>关于名字</b><p>搜索没有发现叫 Finch 的 macOS 壁纸应用。有一个同名的自我关怀类手机应用，品类不同；这一条来自记忆，没有核实商标。</p><p>你现在的壁纸 evening grosbeak（黄昏锡嘴雀）正好是一种雀。</p></div>
+</section>
+
+<section class="sec" id="plan" data-toc="开工顺序">
+<h2>开工顺序<small>确认后按这个顺序做</small></h2>
+<ol class="steps">
+<li><b>原型</b>菜单栏图标加“下一张”，一个写死的目录，验证多空间补设的闪动。</li>
+<li><b>来源和轮换</b>添加目录、勾选、定时、暂停、上一张。</li>
+<li><b>标星</b>标星、已标星来源、在访达中显示。</li>
+<li><b>照片相册</b>PhotoKit 接入和本地副本缓存。</li>
+<li><b>设置和收尾</b>设置窗口、快捷键、离线处理、登录启动。</li>
+<li><b>发布</b>README、MIT 许可、DMG、Homebrew cask。</li>
+</ol>
+</section>
+
+<footer class="foot">本地草稿 · 未发布 · 2026-11-29</footer>
+<!-- keep the draft footer: ./share publish swaps it for "share.outman.cc · <date> · 90 天后过期" in the uploaded copy -->
+</main>
+</div>
+
+<script id="kit-js">
+(()=>{
+  const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+  const root=document.documentElement;
+  const dias=$$("pre.mermaid"); dias.forEach(p=>p.dataset.src=p.textContent);
+  let mm,busy=Promise.resolve();
+  function drawDiagrams(){return busy=busy.then(drawNow).catch(e=>console.warn("diagrams",e))} // one draw at a time: tabs and theme can ask together
+  const saved=localStorage.getItem("share-theme"); if(saved) root.dataset.theme=saved;
+  $("[data-theme-toggle]")?.addEventListener("click",()=>{
+    root.dataset.theme=root.dataset.theme==="light"?"dark":"light";
+    localStorage.setItem("share-theme",root.dataset.theme); drawDiagrams();
+  });
+
+  // cites: number each distinct data-src in order, link it, and list them in ol.refs
+  const cites=$$(".cite[data-src]");
+  if(cites.length){
+    let refs=$("ol.refs");
+    if(!refs){
+      const s=document.createElement("section");s.className="sec";s.id="refs";s.dataset.toc="出处";
+      s.innerHTML="<h2>出处</h2><ol class=\"refs\"></ol>";const f=$$("main>footer.foot").at(-1);f?f.before(s):$("main").append(s);refs=$("ol.refs",s);
+    }
+    const seen=new Map();
+    cites.forEach(c=>{
+      const k=c.dataset.src;
+      if(!seen.has(k)){seen.set(k,seen.size+1);const li=document.createElement("li");li.id="ref-"+seen.size;li.textContent=k;refs.append(li)}
+      const n=seen.get(k);c.outerHTML=`<sup class="fn"><a href="#ref-${n}">${n}</a></sup>`;
+    });
+  }
+
+  // hbars: i[data-n] are raw numbers; --v = n / max (data-max on .hbars, else the largest n or data-ref)
+  $$(".hbars").forEach(h=>{
+    const is=$$("i[data-n]",h); if(!is.length) return;
+    const ref=h.dataset.ref!=null?+h.dataset.ref:null;
+    const max=+(h.dataset.max??Math.max(...is.map(i=>+i.dataset.n),ref??-Infinity));
+    is.forEach(i=>i.style.setProperty("--v",+i.dataset.n/max));
+    if(ref!=null) h.style.setProperty("--ref",ref/max);
+  });
+
+  // meter thresholds: an ancestor with data-meter="ok,bad" (0..1) colors meters below ok warn, below bad err
+  $$("[data-meter] .meter:not(.warn):not(.err)").forEach(m=>{
+    const [ok,bad]=m.closest("[data-meter]").dataset.meter.split(",").map(Number),v=+getComputedStyle(m).getPropertyValue("--v");
+    if(v<bad) m.classList.add("err"); else if(v<ok) m.classList.add("warn");
+  });
+
+  // math: KaTeX only when the page has .math; offline the TeX source stays
+  const maths=$$(".math");
+  if(maths.length){
+    const css=document.createElement("link");css.rel="stylesheet";css.href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css";document.head.append(css);
+    import("https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.mjs").then(({default:k})=>maths.forEach(m=>{
+      try{k.render(m.textContent,m,{displayMode:m.tagName==="DIV",throwOnError:false})}catch{}
+    }),()=>{});
+  }
+
+  // rail: one link per section[data-toc]; the section in view is highlighted
+  const rail=$(".rail"),secs=$$("section[data-toc]");
+  if(rail&&secs.length){
+    rail.innerHTML='<div class="h">目录</div>'+secs.map(s=>`<a href="#${s.id}">${s.dataset.toc}${s.dataset.tocSub?`<small>${s.dataset.tocSub}</small>`:""}</a>`).join("");
+    const links=new Map($$("a",rail).map(a=>[a.hash.slice(1),a]));
+    const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){links.forEach(a=>a.removeAttribute("aria-current"));links.get(e.target.id)?.setAttribute("aria-current","true")}}),{rootMargin:"-45% 0px -50% 0px"});
+    secs.forEach(s=>io.observe(s));
+  }
+
+  // sort: click th[data-sort]; td[data-v] wins over the text, numbers compare as numbers
+  $$("th[data-sort]").forEach(th=>th.addEventListener("click",()=>{
+    const tb=th.closest("table").tBodies[0],i=th.cellIndex,dir=th.getAttribute("aria-sort")==="ascending"?-1:1;
+    $$("th[aria-sort]",th.closest("thead")).forEach(x=>x.removeAttribute("aria-sort"));
+    th.setAttribute("aria-sort",dir>0?"ascending":"descending");
+    const key=tr=>{const c=tr.cells[i];const v=c.dataset.v??c.textContent.trim();return v!==""&&!isNaN(+v)?+v:v};
+    [...tb.rows].sort((a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*dir}).forEach(r=>tb.append(r));
+  }));
+
+  // filter: .chips[data-filter=<table id>] button[data-f] keeps rows whose data-tags contain it
+  $$(".chips[data-filter]").forEach(ch=>ch.addEventListener("click",e=>{
+    const b=e.target.closest("button"); if(!b) return;
+    $$("button",ch).forEach(x=>x.setAttribute("aria-pressed",x===b));
+    const f=b.dataset.f; $$("#"+ch.dataset.filter+" tbody tr").forEach(tr=>tr.hidden=!!f&&!(tr.dataset.tags||"").split(" ").includes(f));
+  }));
+
+  // ci: color by where the interval sits against 0, unless the author set .pos/.neg/.cross
+  $$(".ci").forEach(c=>{
+    if(/\b(pos|neg|cross)\b/.test(c.className)) return;
+    const s=getComputedStyle(c),lo=+s.getPropertyValue("--lo"),hi=+s.getPropertyValue("--hi");
+    c.classList.add(lo>0?"pos":hi<0?"neg":"cross");
+  });
+
+  // tabs: buttons and panels pair up by order
+  $$(".tabs").forEach(t=>{
+    const bs=$$(".tablist>button",t),ps=$$(":scope>.tabpanel",t);
+    const pick=i=>{bs.forEach((b,j)=>b.setAttribute("aria-selected",i===j));ps.forEach((p,j)=>p.hidden=i!==j);if(i>=0)drawDiagrams()};
+    bs.forEach((b,i)=>b.addEventListener("click",()=>pick(i)));
+    pick(Math.max(0,bs.findIndex(b=>b.getAttribute("aria-selected")==="true")));
+  });
+
+  // code: copy button, syntax colors for code[class*=language-], then line wrapping for numbers / highlights / diff
+  $$("figure.code>figcaption").forEach(fc=>{
+    const b=document.createElement("button");b.type="button";b.className="copy";b.textContent="复制";
+    b.onclick=()=>navigator.clipboard.writeText(fc.parentElement.querySelector("pre").innerText.replace(/\n$/,"")).then(()=>{b.textContent="已复制";setTimeout(()=>b.textContent="复制",1200)});
+    fc.append(b);
+  });
+  const ranges=s=>(s||"").split(",").flatMap(r=>{const[a,b]=r.split("-").map(Number);return a?Array.from({length:(b||a)-a+1},(_,i)=>a+i):[]});
+  const wrap=pre=>{
+    const host=pre.querySelector("code")||pre,hl=new Set(ranges(pre.dataset.hl)),diff=pre.classList.contains("diff");
+    const lines=host.innerHTML.replace(/\n$/,"").split("\n");
+    host.innerHTML=lines.map((h,i)=>{
+      const t=h.replace(/<[^>]*>/g,"");
+      const c=diff?(t.startsWith("@@")?"hunk":/^(\+\+\+|---) /.test(t)||t.startsWith("diff ")?"file":t[0]==="+"?"add":t[0]==="-"?"del":""):"";
+      return `<span class="l${c?" "+c:""}${hl.has(i+1)?" hl":""}">${h||" "}</span>`;
+    }).join("");
+  };
+  const codes=$$("pre>code[class*=language-]");
+  const wraps=()=>$$("pre[data-ln],pre[data-hl],pre.diff").forEach(wrap);
+  if(codes.length) import("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/es/highlight.min.js")
+    .then(m=>codes.forEach(c=>m.default.highlightElement(c)),()=>{}).finally(wraps);
+  else wraps();
+
+  // diagrams: mermaid loads only when the page has one; colors come from the tokens
+  async function drawNow(){
+    const todo=dias.filter(p=>p.dataset.theme!==root.dataset.theme);
+    if(!todo.length) return;
+    try{mm??=(await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")).default}
+    catch{dias.forEach(p=>p.dataset.done="");return} // offline: keep the source readable
+    const v=n=>getComputedStyle(root).getPropertyValue(n).trim();
+    const pal=["--sa","--sb","--ok","--warn","--faint","--err"].map(v);
+    mm.initialize({startOnLoad:false,theme:"base",fontFamily:v("--sans"),
+      flowchart:{useMaxWidth:true,padding:12,nodeSpacing:28,rankSpacing:36},
+      sequence:{useMaxWidth:true,actorFontSize:13,messageFontSize:12.5,noteFontSize:12,boxMargin:8,actorMargin:60,height:36,width:120},
+      gantt:{useMaxWidth:true,fontSize:12,barHeight:18,barGap:6,topPadding:40,leftPadding:110},
+      themeVariables:{
+        background:"transparent",fontSize:"13px",darkMode:root.dataset.theme!=="light",
+        primaryColor:v("--paper-3"),primaryBorderColor:v("--rule-2"),primaryTextColor:v("--ink"),
+        secondaryColor:v("--paper-2"),secondaryBorderColor:v("--rule-2"),secondaryTextColor:v("--ink-2"),
+        tertiaryColor:v("--paper-2"),tertiaryBorderColor:v("--rule"),tertiaryTextColor:v("--ink-2"),
+        lineColor:v("--faint"),textColor:v("--ink-2"),titleColor:v("--ink"),
+        mainBkg:v("--paper-3"),nodeBorder:v("--rule-2"),clusterBkg:v("--paper-2"),clusterBorder:v("--rule"),edgeLabelBackground:v("--paper"),
+        actorBkg:v("--paper-3"),actorBorder:v("--rule-2"),actorTextColor:v("--ink"),actorLineColor:v("--rule-2"),
+        signalColor:v("--faint"),signalTextColor:v("--ink-2"),labelBoxBkgColor:v("--paper-2"),labelBoxBorderColor:v("--rule-2"),labelTextColor:v("--ink-2"),loopTextColor:v("--muted"),
+        noteBkgColor:v("--accent-wash"),noteBorderColor:v("--accent-line"),noteTextColor:v("--ink-2"),
+        activationBkgColor:v("--paper-2"),activationBorderColor:v("--rule-2"),sequenceNumberColor:v("--well"),
+        // state, class, er
+        labelColor:v("--ink-2"),altBackground:v("--paper-2"),stateBkg:v("--paper-3"),stateLabelColor:v("--ink"),compositeBackground:v("--paper-2"),
+        classText:v("--ink"),attributeBackgroundColorOdd:v("--paper-2"),attributeBackgroundColorEven:v("--paper-3"),
+        // gantt
+        sectionBkgColor:v("--paper-2"),altSectionBkgColor:v("--paper"),sectionBkgColor2:v("--paper-2"),
+        taskBkgColor:v("--faint"),taskBorderColor:v("--faint"),taskTextColor:v("--well"),taskTextLightColor:v("--well"),taskTextOutsideColor:v("--ink-2"),taskTextDarkColor:v("--well"),
+        activeTaskBkgColor:v("--accent"),activeTaskBorderColor:v("--accent"),doneTaskBkgColor:v("--ghost"),doneTaskBorderColor:v("--ghost"),
+        critBkgColor:v("--err"),critBorderColor:v("--err"),gridColor:v("--rule-2"),todayLineColor:v("--accent-2"),
+        // pie, xychart, quadrant, git, timeline, mindmap
+        ...Object.fromEntries(pal.map((c,i)=>["pie"+(i+1),c])),pieStrokeColor:v("--paper"),pieOuterStrokeColor:v("--rule"),pieTitleTextColor:v("--ink"),pieSectionTextColor:v("--well"),pieLegendTextColor:v("--ink-2"),pieOpacity:"1",
+        xyChart:{backgroundColor:"transparent",titleColor:v("--ink"),xAxisLabelColor:v("--muted"),yAxisLabelColor:v("--muted"),xAxisTitleColor:v("--dim"),yAxisTitleColor:v("--dim"),xAxisLineColor:v("--rule-2"),yAxisLineColor:v("--rule-2"),xAxisTickColor:v("--rule-2"),yAxisTickColor:v("--rule-2"),plotColorPalette:pal.join(",")},
+        quadrant1Fill:v("--paper-3"),quadrant2Fill:v("--paper-2"),quadrant3Fill:v("--paper-2"),quadrant4Fill:v("--paper-3"),
+        quadrant1TextFill:v("--dim"),quadrant2TextFill:v("--dim"),quadrant3TextFill:v("--dim"),quadrant4TextFill:v("--dim"),
+        quadrantPointFill:v("--accent"),quadrantPointTextFill:v("--ink"),quadrantXAxisTextFill:v("--muted"),quadrantYAxisTextFill:v("--muted"),quadrantInternalBorderStrokeFill:v("--rule-2"),quadrantExternalBorderStrokeFill:v("--rule-2"),quadrantTitleFill:v("--ink"),
+        ...Object.fromEntries(Array.from({length:8},(_,i)=>[["git"+i,pal[i%6]],["gitBranchLabel"+i,v("--well")]]).flat()),commitLabelColor:v("--ink-2"),commitLabelBackground:v("--paper-3"),tagLabelColor:v("--ink"),tagLabelBackground:v("--paper-3"),tagLabelBorder:v("--rule-2"),
+        ...Object.fromEntries(Array.from({length:12},(_,i)=>[["cScale"+i,i?v("--paper-3"):v("--accent")],["cScaleLabel"+i,i?v("--ink"):v("--well")],["cScalePeer"+i,v("--rule-2")]]).flat())
+      }});
+    for(const p of todo){
+      if(p.offsetParent===null){p.dataset.theme="";continue} // hidden tab: draw when shown
+      p.removeAttribute("data-processed");p.textContent=p.dataset.src;
+      try{await mm.run({nodes:[p]})}catch(e){console.warn("mermaid",e)}
+      p.dataset.done="";p.dataset.theme=root.dataset.theme;
+      // a diagram squeezed below 70% of its size would be unreadable: keep it full size and scroll instead
+      const svg=p.querySelector("svg"),w=svg?.viewBox?.baseVal?.width;
+      const fig=p.closest("figure.dia");
+      if(svg&&w&&p.clientWidth<w*.7){svg.style.maxWidth="none";svg.style.width=w+"px";fig?.classList.add("scroll")}
+      else fig?.classList.remove("scroll");
+    }
+  }
+  drawDiagrams();
+})();
+</script>
+</body>
+</html>

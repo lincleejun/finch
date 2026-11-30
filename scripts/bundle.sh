@@ -1,0 +1,44 @@
+#!/bin/sh
+# Build build/Finch.app. Needs only the Swift toolchain (no Xcode).
+#   SIGN_ID   codesign identity; default "-" (ad-hoc). A stable identity keeps
+#             the Photos permission across rebuilds.
+#   VERSION   default 0.1.0
+set -eu
+cd "$(dirname "$0")/.."
+VERSION="${VERSION:-0.1.0}"
+APP=build/Finch.app
+
+swift build -c release
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp .build/release/Finch "$APP/Contents/MacOS/Finch"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Finch</string>
+  <key>CFBundleDisplayName</key><string>Finch</string>
+  <key>CFBundleIdentifier</key><string>cc.outman.finch</string>
+  <key>CFBundleExecutable</key><string>Finch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>Finch shows photos from the albums you choose as your desktop wallpaper.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Finch asks Photos to show the current wallpaper photo.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Finch reads photos from the folders you add.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Finch reads photos from the folders you add.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Finch reads photos from the folders you add.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Finch reads photos from the folders you add.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Finch reads photos from the folders you add.</string>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign "${SIGN_ID:--}" "$APP"
+echo "Built $APP ($VERSION)"
