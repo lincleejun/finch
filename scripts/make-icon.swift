@@ -1,4 +1,5 @@
-// Draws the app icon, the SF Symbol "bird.fill" on a rounded rectangle, into an .iconset folder.
+// Draws the app icon, the SF Symbol "photo.on.rectangle.angled" on a rounded rectangle, into an
+// .iconset folder. The menu bar uses the same symbol.
 //   swift scripts/make-icon.swift <dir>/AppIcon.iconset     (bundle.sh runs this, then iconutil)
 import AppKit
 
@@ -13,8 +14,8 @@ for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), 
     NSGradient(starting: NSColor(red: 1.0, green: 0.72, blue: 0.25, alpha: 1), ending: NSColor(red: 0.93, green: 0.36, blue: 0.2, alpha: 1))!
         .draw(in: NSBezierPath(roundedRect: box, xRadius: s * 0.18, yRadius: s * 0.18), angle: -90)
     let config = NSImage.SymbolConfiguration(pointSize: s * 0.4, weight: .regular).applying(.init(paletteColors: [.white]))
-    if let bird = NSImage(systemSymbolName: "bird.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-        bird.draw(in: NSRect(x: (s - bird.size.width) / 2, y: (s - bird.size.height) / 2, width: bird.size.width, height: bird.size.height))
+    if let symbol = NSImage(systemSymbolName: "photo.on.rectangle.angled", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+        symbol.draw(in: NSRect(x: (s - symbol.size.width) / 2, y: (s - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height))
     }
     NSGraphicsContext.current?.flushGraphics()
     try rep.representation(using: .png, properties: [:])!

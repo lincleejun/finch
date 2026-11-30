@@ -42,7 +42,7 @@ Before setup, status says `Add a collection to begin`; unavailable current-photo
 Two sections:
 
 - **Collections:** create, rename, delete; source list; Add Folders with multiple selection; Add Photos Albums; remove/reconnect source; availability and counts; Rescan. Deleting a collection never deletes photos.
-- **General:** rotation interval, launch at login, Fit/Fill (default **Fit**, preserving people and birds), optional iCloud downloads, shortcut recorders, cache usage/clear-unused button.
+- **General:** rotation interval, launch at login, Fit/Fill (default **Fit**, preserving the subject), optional iCloud downloads, shortcut recorders, cache usage/clear-unused button.
 
 **4. Interaction rules**
 

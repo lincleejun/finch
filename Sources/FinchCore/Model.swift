@@ -51,18 +51,21 @@ public struct Hotkey: Codable, Equatable, Sendable {
     }
 }
 
+/// What to do with a portrait photo on a landscape screen.
+public enum PortraitMode: String, Codable, Sendable { case blur, skip, crop }
+
 public struct AppState: Codable, Equatable, Sendable {
     public static let historyLimit = 20
 
     public var sources: [Source] = []
     public var starred: [PhotoRef] = []
-    public var starredEnabled = true
+    public var starredOnly = false   // filter: of the ticked sources, show only starred photos
     public var interval: TimeInterval = 900
     public var paused = false
     public var history: [PhotoRef] = []   // oldest first
     public var cursor = -1                // index of the photo on screen
     public var fill = true
-    public var skipPortrait = true
+    public var portrait = PortraitMode.blur
     public var allowICloud = true
     public var hotkeys: [String: Hotkey] = [:]
     public var nextChange: Date?                    // when the timer is due; survives restarts
@@ -77,13 +80,22 @@ public struct AppState: Codable, Equatable, Sendable {
             if let v = try c.decodeIfPresent(T.self, forKey: key) { value = v }
         }
         try get(.sources, &sources); try get(.starred, &starred)
-        try get(.starredEnabled, &starredEnabled); try get(.interval, &interval)
+        try get(.starredOnly, &starredOnly); try get(.interval, &interval)
         try get(.paused, &paused); try get(.history, &history); try get(.cursor, &cursor)
-        try get(.fill, &fill); try get(.skipPortrait, &skipPortrait)
+        try get(.fill, &fill)
+        // "portrait" replaced the older "skipPortrait" switch. An unknown value falls back instead of
+        // making the whole file unreadable.
+        if let raw = try? c.decodeIfPresent(String.self, forKey: .portrait), let mode = PortraitMode(rawValue: raw) {
+            portrait = mode
+        } else if let skip = try? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Bool.self, forKey: .skipPortrait) {
+            portrait = skip ? .skip : .crop
+        }
         try get(.allowICloud, &allowICloud); try get(.hotkeys, &hotkeys)
         try get(.nextChange, &nextChange); try get(.starBookmarks, &starBookmarks)
         if !history.indices.contains(cursor) { cursor = history.count - 1 }
     }
+
+    private enum LegacyKeys: String, CodingKey { case skipPortrait }
 
     public var current: PhotoRef? { history.indices.contains(cursor) ? history[cursor] : nil }
 

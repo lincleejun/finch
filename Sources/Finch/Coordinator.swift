@@ -12,11 +12,12 @@ final class Coordinator: ObservableObject {
         didSet {
             guard state != oldValue else { return }
             do { try store.save(state) } catch { log("could not save state: \(error)") }
-            if state.fill != oldValue.fill, let url = currentURL { Wallpaper.apply(url, fill: state.fill, force: true) }
+            if state.fill != oldValue.fill || state.portrait != oldValue.portrait { refit() }
             if state.hotkeys != oldValue.hotkeys { registerHotkeys() }
             // Settings edits these directly; what the next pick can use has changed, so try again.
-            if state.sources.map(\.enabled) != oldValue.sources.map(\.enabled) || state.starredEnabled != oldValue.starredEnabled
-                || state.skipPortrait != oldValue.skipPortrait || state.allowICloud != oldValue.allowICloud {
+            if state.sources.map(\.enabled) != oldValue.sources.map(\.enabled) || state.starredOnly != oldValue.starredOnly
+                || (state.starredOnly && state.starred != oldValue.starred)
+                || state.portrait != oldValue.portrait || state.allowICloud != oldValue.allowICloud {
                 problem = nil
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.poolChanged() } }
             }
@@ -95,12 +96,16 @@ final class Coordinator: ObservableObject {
 
     // MARK: Pool
 
-    var pool: Set<PhotoRef> {
+    /// Every photo in the ticked sources.
+    var ticked: Set<PhotoRef> {
         var p = Set<PhotoRef>()
         for s in state.sources where s.enabled { p.formUnion(index[s.id] ?? []) }
-        if state.starredEnabled { p.formUnion(state.starred) }
         return p
     }
+
+    /// What the next pick chooses from. "Starred Only" is a filter on the ticked sources: stars from
+    /// removed or unticked sources stay stored but are not shown.
+    var pool: Set<PhotoRef> { state.starredOnly ? ticked.intersection(state.starred) : ticked }
 
     func sourceName(for p: PhotoRef) -> String {
         if let s = state.sources.first(where: { index[$0.id]?.contains(p) == true }) { return s.name }
@@ -202,6 +207,13 @@ final class Coordinator: ObservableObject {
 
     // MARK: Sources
 
+    /// Folders handed over by Finder: the "Add to Finch Wallpapers" service, a drop on the app icon,
+    /// or `open -a Finch <folder>`.
+    func open(_ urls: [URL]) {
+        log("open: \(urls.map(\.path))")
+        addFolders(urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true })
+    }
+
     func addFolders(_ urls: [URL]) {
         for url in urls where !state.sources.contains(where: { $0.path == url.path }) {
             state.sources.append(Source(folder: url.path, bookmark: try? url.bookmarkData()))
@@ -228,19 +240,16 @@ final class Coordinator: ObservableObject {
         poolChanged()
     }
 
-    func toggleStarred() { state.starredEnabled.toggle(); poolChanged() }
+    func toggleStarredOnly() { state.starredOnly.toggle(); poolChanged() }
 
-    /// nil means "only Starred".
-    func solo(_ id: UUID?) {
+    func solo(_ id: UUID) {
         for i in state.sources.indices { state.sources[i].enabled = state.sources[i].id == id }
-        state.starredEnabled = id == nil
         poolChanged()
     }
 
-    /// Undoes "Use Only".
+    /// Undoes "Use Only". The "Starred Only" filter is left as it is.
     func enableAll() {
         for i in state.sources.indices { state.sources[i].enabled = true }
-        state.starredEnabled = true
         poolChanged()
     }
 
@@ -293,7 +302,7 @@ final class Coordinator: ObservableObject {
             guard self.pool.contains(state.history[i]) else { return await advance(gen) }
             if show(url, thumb, record: { state.cursor = i }) { return }
         }
-        let skipPortrait = state.skipPortrait
+        let skipPortrait = state.portrait == .skip
         var tried = Set<PhotoRef>(), portrait = 0, cloud = 0, missing = 0
         // Up to two rounds of the deck, so that every photo in the pool gets one try.
         for _ in 0..<2 * pool.count where tried.count < pool.count {
@@ -304,9 +313,8 @@ final class Coordinator: ObservableObject {
             switch await materialize(p) {
             case .inCloud: cloud += 1
             case .unavailable: missing += 1   // offline, deleted, not an image
+            case .portrait: portrait += 1     // an asset whose size Photos did not know
             case .ok(let url, let thumb):
-                // Photos has no size for some assets, so look at the copy too.
-                if skipPortrait, p.kind == .asset, Library.isPortrait(.file(url.path)) { portrait += 1; continue }
                 guard gen == generation else { return }
                 // A slow copy or download can finish after its source was unticked: pick again.
                 guard self.pool.contains(p) else { log("dropped \(p.id): no longer in the ticked sources"); return await advance(gen) }
@@ -334,7 +342,27 @@ final class Coordinator: ObservableObject {
     }
 
     private func materialize(_ p: PhotoRef) async -> Fetch {
-        await Library.materialize(p, in: cacheDir, allowNetwork: state.allowICloud)   // runs off the main actor
+        // ponytail: one rendering, at the primary screen's pixel size; other screens scale or crop it.
+        // Render per screen if mixed aspect ratios turn out to matter.
+        let screen = NSScreen.screens.first
+        let scale = screen?.backingScaleFactor ?? 1, frame = screen?.frame.size ?? CGSize(width: 2560, height: 1440)
+        let fit = Fit(whole: !state.fill, portrait: state.portrait,
+                      size: CGSize(width: (frame.width * scale).rounded(), height: (frame.height * scale).rounded()))
+        return await Library.materialize(p, in: cacheDir, allowNetwork: state.allowICloud, fit: fit)   // runs off the main actor
+    }
+
+    /// The display or portrait setting changed: show the photo on screen the new way. If that fails,
+    /// what is on screen stays.
+    private func refit() {
+        guard let p = state.current else { return }
+        run { gen in
+            guard case .ok(let url, let thumb) = await self.materialize(p), gen == self.generation else { return }
+            self.currentURL = url
+            self.thumbnail = thumb
+            Wallpaper.apply(url, fill: self.state.fill, force: true)
+            self.pruneCache()
+            self.onChange?()
+        }
     }
 
     /// Puts a photo on screen. `record` moves the history; it does not run if the wallpaper could

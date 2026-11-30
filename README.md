@@ -2,13 +2,15 @@
 
 A macOS menu bar app that rotates your desktop wallpaper through **your own photos**.
 
-Finch is for people who take photos and want to live with them: point it at your folders and
-Photos albums, tick the ones you feel like today, and star the shots that turn out to be keepers.
+Point it at your photo folders and Photos albums, tick the ones you want today, and star the
+pictures you like best.
 
 - **Sources**: any number of folders (scanned recursively) and Photos albums.
 - **Pick from the menu**: tick sources on and off; "Use Only" narrows to a single one, "All Sources" brings them all back.
 - **Rotate or hold**: change every 1, 5, 15, 30 or 60 minutes or once a day, or pause on a photo you like.
-- **Star**: star the wallpaper on screen. Starred photos are a source of their own.
+- **Star**: star the wallpaper on screen. "Starred Only" narrows the ticked sources to their starred photos.
+- **Portrait photos** are shown whole on a blurred copy of themselves, or skipped, or cropped: your choice.
+- **Add from Finder**: right-click a folder → Services → "Add to Finch Wallpapers", or drop it on the app.
 - **Previous / Next**, and "Show in Finder" / "Show in Photos" for the current photo.
 - **Unplugged drives**: a source on a missing volume is marked offline and comes back by itself.
   Finch never mounts a drive again after you eject it.
@@ -50,18 +52,31 @@ or allow it in System Settings → Privacy & Security.
 | --- | --- |
 | Tick or untick a source | Affects the next pick only. The photo on screen stays. |
 | Star | Stores a reference to the photo. Nothing is copied, and Photos' own Favorites are untouched. A starred file that is moved or renamed on the same volume stays starred. The menu bar icon turns into a star for a second when you use the shortcut. |
-| Remove a source | Starred photos from it stay starred. No photo is ever deleted. |
+| Starred Only | A filter, not a source: only the starred photos of the ticked sources are shown. The number beside it counts those. If there are none, the menu says so. |
+| Remove or untick a source | Its starred photos stay starred, but are not shown until the source is ticked again. No photo is ever deleted. |
 | Pause | Holds the current photo, also across restarts. "Next" still works. |
 | Resume | Starts one full interval. |
 | Order | Shuffled without repeats: every photo is shown once before any is shown again. |
 | Wake from sleep | At most one change; missed changes are not replayed. |
 | Quit and relaunch | The same photo, and the countdown continues. If the time for a change passed while Finch was not running, it changes once. |
-| Portrait photos | Skipped by default (Settings → General). |
+| Portrait photos | By default the whole photo is shown, with a blurred, enlarged copy of itself filling the rest of the screen. Settings → General → Portrait photos also offers "Skip" and "Crop to fill". |
+| Display → Show whole photo | Every photo is shown uncropped, with the same blurred background instead of bars. |
+| Several displays | The blurred version is made for the main display's size; other displays scale or crop it. |
 | Photos stored only in iCloud | Downloaded when their turn comes. Turn this off in Settings → General. |
-| Nothing usable | If every photo in the ticked sources is portrait, only in iCloud (with downloads off) or unavailable, the photo on screen stays and the menu says why. A file that is not a readable image counts as unavailable. "Next" looks at the sources again and retries. |
+| Nothing usable | If every photo in the ticked sources is portrait (with "Skip"), only in iCloud (with downloads off) or unavailable, the photo on screen stays and the menu says why. A file that is not a readable image counts as unavailable. "Next" looks at the sources again and retries. |
 | A Photos album deleted in Photos | Marked "album deleted". Remove it in Settings → Sources. |
 | Opening Finch twice | The second copy quits at once. |
 | New photos in a folder | Found within about ten minutes, at the next change. Settings → Sources → Rescan finds them at once. |
+
+## Adding folders from Finder
+
+- **Right-click**: select one or more folders in Finder, right-click → Services (or Quick Actions) →
+  **Add to Finch Wallpapers**. macOS lists a service only after it has seen the app: put Finch in
+  `/Applications`, open it once, then log out and in again or run
+  `/System/Library/CoreServices/pbs -update`. If it is still missing, tick it in System Settings →
+  Keyboard → Keyboard Shortcuts → Services → Files and Folders.
+- **Drop** a folder on Finch.app, or run `open -a Finch /path/to/folder`. If Finch is already
+  running, the folder goes to the running copy.
 
 State lives in `~/Library/Application Support/Finch/state.json`. Finch shows a local copy of each
 photo, kept in `~/Library/Caches/Finch` (at most the last 20), so the wallpaper survives an unplugged drive.

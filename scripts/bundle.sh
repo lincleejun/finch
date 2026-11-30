@@ -24,6 +24,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Finch</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Folder</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>None</string>
+    <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+  </dict></array>
+  <key>NSServices</key>
+  <array><dict>
+    <key>NSMenuItem</key><dict><key>default</key><string>Add to Finch Wallpapers</string></dict>
+    <key>NSMessage</key><string>addToFinch</string>
+    <key>NSPortName</key><string>Finch</string>
+    <key>NSSendFileTypes</key><array><string>public.folder</string></array>
+  </dict></array>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -40,6 +55,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# The Finder service's menu title, in English and Simplified Chinese.
+mkdir -p "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/zh-Hans.lproj"
+echo '"Add to Finch Wallpapers" = "Add to Finch Wallpapers";' > "$APP/Contents/Resources/en.lproj/ServicesMenu.strings"
+echo '"Add to Finch Wallpapers" = "添加到 Finch 壁纸";' > "$APP/Contents/Resources/zh-Hans.lproj/ServicesMenu.strings"
 
 # App icon, drawn by scripts/make-icon.swift. Without iconutil the app keeps the generic icon.
 if command -v iconutil >/dev/null 2>&1; then

@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.menu = menu
         coordinator.onChange = { [weak menu] in menu?.refreshIcon() }
         coordinator.onStarHotkey = { [weak menu] in menu?.flashStar() }
+        NSApp.servicesProvider = menu
         coordinator.start()
         if ProcessInfo.processInfo.environment["FINCH_SELFTEST"] != nil {
             let view = NSHostingView(rootView: SettingsView(c: coordinator))
@@ -19,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SelfTest.run(coordinator, menu, settings: view)
         }
     }
+
+    /// A folder dropped on the app icon, or `open -a Finch <folder>`.
+    func application(_ application: NSApplication, open urls: [URL]) { coordinator.open(urls) }
 
     private func openSettings() {
         if settings == nil {

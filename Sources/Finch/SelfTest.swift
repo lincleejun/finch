@@ -34,15 +34,16 @@ enum SelfTest {
 
             c.toggleStar()
             check(c.state.isStarred(second!), "star marks the current photo")
-            c.solo(nil)
-            check(c.pool == [second!], "\"use only Starred\" narrows the pool to the starred photo")
-            check(c.state.current == second, "changing sources does not replace the photo on screen")
+            c.toggleStarredOnly()
+            check(c.pool == [second!], "\"Starred Only\" narrows the pool to the starred photo")
+            check(c.state.current == second, "changing the filter does not replace the photo on screen")
             let id = c.state.sources[0].id
             c.remove(id)
-            check(c.state.isStarred(second!), "stars survive removing the source")
+            check(c.state.isStarred(second!) && c.pool.isEmpty, "stars survive removing the source, but are no longer shown")
+            c.toggleStarredOnly()
             c.addFolders([URL(fileURLWithPath: ProcessInfo.processInfo.environment["FINCH_SELFTEST_FOLDER"] ?? "/nonexistent")])
             await settle()
-            c.solo(c.state.sources.first?.id)
+            c.solo(c.state.sources[0].id)
 
             c.togglePause()
             check(c.state.paused && c.nextFire == nil, "pause stops the timer")
@@ -52,7 +53,6 @@ enum SelfTest {
             let wait = c.nextFire?.timeIntervalSinceNow ?? 0
             check(abs(wait - c.state.interval) < 2, "resume starts one full interval")
             c.toggleStar(); c.toggleStar()
-            c.state.starredEnabled = true
 
             c.state.hotkeys["next"] = Hotkey(keyCode: 124, modifiers: (1 << 18) | (1 << 19) | (1 << 17), key: "\u{F703}")
             check(c.hotkeyConflicts.isEmpty, "a global shortcut registers")
@@ -70,8 +70,8 @@ enum SelfTest {
                 (m.items.first?.view?.subviews ?? []).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ")
             }
 
-            c.solo(nil); c.enableAll()
-            check(c.state.starredEnabled && c.state.sources.allSatisfy(\.enabled), "\"All Sources\" restores everything after \"Use Only\"")
+            c.solo(main); c.enableAll()
+            check(c.state.sources.allSatisfy(\.enabled), "\"All Sources\" restores everything after \"Use Only\"")
             check(c.setHotkey("star", c.state.hotkeys["next"]!) == "next" && c.state.hotkeys["star"] == nil,
                   "a shortcut already used by another Finch action is rejected and that action is named")
 
@@ -110,6 +110,10 @@ enum SelfTest {
             c.rescan(); await settle()
             check(c.state.starred.contains(.file(moved.path)) && !c.state.starred.contains(.file(x.path)),
                   "a star follows its file when the file is renamed")
+            c.toggleStarredOnly()   // main is the only ticked source; the renamed star lives in the unticked one
+            check(!c.pool.isEmpty && c.pool == c.ticked.intersection(c.state.starred) && !c.pool.contains(.file(moved.path)),
+                  "\"Starred Only\" shows the starred photos of the ticked sources, not a star from an unticked one")
+            c.toggleStarredOnly()
 
             // Honest status: a folder with nothing but a portrait photo.
             let tall = home.appendingPathComponent("portrait")
@@ -119,6 +123,7 @@ enum SelfTest {
             try! rep.representation(using: .png, properties: [:])!.write(to: tall.appendingPathComponent("tall.png"))
             c.addFolders([tall]); await settle()
             let before = c.state.current
+            c.state.portrait = .skip
             c.solo(source(tall)); c.next(); await settle()
             let stuck = NSMenu()
             menu.menuNeedsUpdate(stuck)
@@ -133,6 +138,32 @@ enum SelfTest {
             c.next(); await settle()
             check(c.problem == nil && c.state.current == .file(tall.appendingPathComponent("tall.png").path),
                   "once the photo is fixed in place, Next rescans and shows it")
+
+            // "Starred Only" with no star in the ticked sources.
+            c.toggleStarredOnly()
+            let none = NSMenu()
+            menu.menuNeedsUpdate(none)
+            print("[header] " + header(none))
+            check(c.pool.isEmpty && header(none).contains(L("No starred photos in the ticked sources", "所选来源中没有已标星的照片"))
+                  && none.items.contains { $0.title == L("Next", "下一张") && !$0.isEnabled },
+                  "\"Starred Only\" with nothing starred in the ticked sources says so")
+            snapshot(none.items.first?.view, to: "header-starred.png")
+            c.toggleStar()
+            check(c.pool == [c.state.current!], "…and starring a photo there brings it back")
+            c.toggleStar(); c.toggleStarredOnly()
+
+            // Portrait photos: fitted on a blurred background unless Settings say skip.
+            try! rep.representation(using: .png, properties: [:])!.write(to: tall.appendingPathComponent("tall.png"))
+            c.state.portrait = .blur
+            c.next(); await settle()
+            let px = NSScreen.screens[0].frame.size, scale = NSScreen.screens[0].backingScaleFactor
+            let made = c.currentURL.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            check(c.problem == nil && c.state.current == .file(tall.appendingPathComponent("tall.png").path)
+                  && c.currentURL!.lastPathComponent.contains("-fit")
+                  && made?[kCGImagePropertyPixelWidth] as? Int == Int((px.width * scale).rounded())
+                  && made?[kCGImagePropertyPixelHeight] as? Int == Int((px.height * scale).rounded()),
+                  "a portrait photo is shown whole on a blurred background, rendered at the screen's size (\(c.currentURL!.lastPathComponent))")
 
             // A file that is not an image must not become the wallpaper.
             let bad = home.appendingPathComponent("bad")
@@ -166,6 +197,18 @@ enum SelfTest {
                 let albums = Library.albums()
                 check(albums.allSatisfy { $0.count > 0 }, "the album picker lists only albums with images (\(albums.count) of them)")
             }
+
+            // The Finder service hands over a pasteboard of file URLs; only folders are added.
+            let dropped = home.appendingPathComponent("from-finder")
+            try? fm.createDirectory(at: dropped, withIntermediateDirectories: true)
+            let pb = NSPasteboard(name: NSPasteboard.Name("finch-selftest"))
+            pb.clearContents()
+            pb.writeObjects([dropped as NSURL, moved as NSURL])
+            let count = c.state.sources.count
+            var failure = NSString()
+            withUnsafeMutablePointer(to: &failure) { menu.addToFinch(pb, userData: "", error: AutoreleasingUnsafeMutablePointer($0)) }
+            await settle()
+            check(c.state.sources.count == count + 1 && c.status[source(dropped)] == .ok, "the Finder service adds a folder and ignores a file")
 
             let m = NSMenu()
             menu.menuNeedsUpdate(m)

@@ -26,7 +26,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let c: Coordinator
     private let openSettings: () -> Void
-    private var flash: String?   // symbol shown for a moment instead of the bird
+    private var flash: String?   // symbol shown for a moment instead of the usual one
 
     init(_ coordinator: Coordinator, openSettings: @escaping () -> Void) {
         c = coordinator
@@ -51,11 +51,17 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     /// Dimmed while paused.
     func refreshIcon() {
-        let image = NSImage(systemSymbolName: flash ?? "bird.fill", accessibilityDescription: "Finch")
+        let image = NSImage(systemSymbolName: flash ?? "photo.on.rectangle.angled", accessibilityDescription: "Finch")
             ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "Finch")
         image?.isTemplate = true
         statusItem.button?.image = image
         statusItem.button?.appearsDisabled = c.state.paused
+    }
+
+    /// Finder → right-click a folder → Services → "Add to Finch Wallpapers". The service is declared
+    /// in the Info.plist that scripts/bundle.sh writes; this object is NSApp.servicesProvider.
+    @objc func addToFinch(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        c.open((pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? [])
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -64,7 +70,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         let current = s.current
         let hasPool = !c.pool.isEmpty
 
-        if s.sources.isEmpty && s.starred.isEmpty {
+        if s.sources.isEmpty {
             menu.addItem(ActionItem(L("Add a folder of photos to begin", "添加一个照片目录即可开始"), enabled: false) {})
         } else {
             let header = NSMenuItem()
@@ -97,12 +103,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         // Sources sit in the main menu; past 12 they move into a submenu.
         var sourceItems: [NSMenuItem] = []
         var soloItems: [NSMenuItem] = []
-        let starItem = ActionItem(L("★ Starred", "★ 已标星"), checked: s.starredEnabled) { [c] in c.toggleStarred() }
-        starItem.badge = NSMenuItemBadge(count: s.starred.count)
-        sourceItems.append(starItem)
         soloItems.append(ActionItem(L("All Sources", "全部来源")) { [c] in c.enableAll() })
         soloItems.append(.separator())
-        soloItems.append(ActionItem(L("★ Starred", "★ 已标星")) { [c] in c.solo(nil) })
         for source in s.sources {
             let item = ActionItem(title(for: source), checked: source.enabled) { [c] in c.toggle(source.id) }
             if c.status[source.id] == .ok { item.badge = NSMenuItemBadge(count: c.index[source.id]?.count ?? 0) }
@@ -121,6 +123,10 @@ final class MenuController: NSObject, NSMenuDelegate {
             solo.submenu = Self.submenu(soloItems)
             menu.addItem(solo)
         }
+        // A filter on the ticked sources, not a source of its own.
+        let starItem = ActionItem(L("★ Starred Only", "★ 只看已标星"), checked: s.starredOnly) { [c] in c.toggleStarredOnly() }
+        starItem.badge = NSMenuItemBadge(count: c.ticked.intersection(s.starred).count)
+        menu.addItem(starItem)
         menu.addItem(.separator())
 
         menu.addItem(ActionItem(L("Add Folders…", "添加目录…")) { [c] in
@@ -165,6 +171,9 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     private func statusLine(hasPool: Bool) -> String {
         if let problem = c.problem { return problem }
+        if !hasPool, c.state.starredOnly, !c.ticked.isEmpty {
+            return L("No starred photos in the ticked sources", "所选来源中没有已标星的照片")
+        }
         if c.state.paused { return L("Paused", "已暂停") }
         guard hasPool, let fire = c.nextFire else { return L("No available photos", "没有可用来源") }
         let minutes = max(1, Int((fire.timeIntervalSinceNow / 60).rounded(.up)))
@@ -173,7 +182,9 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     private func headerView(current: PhotoRef?, hasPool: Bool) -> NSView {
-        let extra: CGFloat = c.problem == nil ? 0 : 28   // the explanation wraps onto up to three lines
+        let status = statusLine(hasPool: hasPool), small = NSFont.menuFont(ofSize: 11)
+        // An explanation too long for one line wraps onto up to three.
+        let extra: CGFloat = (status as NSString).size(withAttributes: [.font: small]).width > 164 ? 28 : 0
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 70 + extra))
         let thumb = NSImageView(frame: NSRect(x: 14, y: 8 + extra, width: 96, height: 54))
         thumb.imageScaling = .scaleProportionallyUpOrDown
@@ -185,8 +196,8 @@ final class MenuController: NSObject, NSMenuDelegate {
 
         let lines: [(String, NSFont, NSColor)] = [
             (current.map(Library.displayName) ?? L("No photo yet", "还没有照片"), .menuFont(ofSize: 13), .labelColor),
-            (current.map(c.sourceName) ?? "", .menuFont(ofSize: 11), .secondaryLabelColor),
-            (statusLine(hasPool: hasPool), .menuFont(ofSize: 11), .secondaryLabelColor),
+            (current.map(c.sourceName) ?? "", small, .secondaryLabelColor),
+            (status, small, .secondaryLabelColor),
         ]
         for (i, line) in lines.enumerated() {
             let wraps = i == 2 && extra > 0

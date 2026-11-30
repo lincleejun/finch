@@ -37,7 +37,7 @@ enum Checks {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("finch-\(UUID()).json")
         let store = Store(url: url)
         var s = AppState()
-        s.sources = [Source(folder: "/Volumes/X/birds", bookmark: nil), Source(album: "A/L0/040", name: "Iceland")]
+        s.sources = [Source(folder: "/Volumes/X/photos", bookmark: nil), Source(album: "A/L0/040", name: "Iceland")]
         s.toggleStar(.asset("B/L0/001")); s.paused = true; s.interval = 300; s.push(.file("/x.jpg"))
         s.hotkeys["star"] = Hotkey(keyCode: 1, modifiers: (1 << 18) | (1 << 19), key: "s")
         s.nextChange = Date(timeIntervalSince1970: 1_800_000_000.25); s.starBookmarks["/x.jpg"] = Data([1, 2, 3])
@@ -52,6 +52,20 @@ enum Checks {
         expect(old.allowICloud && old.nextChange == nil && old.starBookmarks.isEmpty)   // defaults for new keys
         try Data(#"{"allowICloud":false}"#.utf8).write(to: url)
         expect(!store.load().allowICloud)   // a saved choice wins over the new default
+
+        // Older state files: the portrait switch maps onto the three-way choice, and the retired
+        // "starredEnabled" is ignored. Nothing here may make the file unreadable.
+        expect(old.portrait == .blur && !old.starredOnly)
+        func load(_ json: String) throws -> AppState { try Data(json.utf8).write(to: url); return store.load() }
+        expect(try load(#"{"skipPortrait":true,"starredEnabled":false,"starred":[{"kind":"file","id":"/k.jpg"}]}"#).portrait == .skip)
+        expect(try load(#"{"skipPortrait":false}"#).portrait == .crop)
+        expect(try load(#"{"skipPortrait":true,"portrait":"crop"}"#).portrait == .crop)   // the new key wins
+        let odd = try load(#"{"portrait":"mosaic","starredEnabled":false,"starred":[{"kind":"file","id":"/k.jpg"}]}"#)
+        expect(odd.portrait == .blur && odd.starred == [.file("/k.jpg")] && !odd.starredOnly)
+        s.portrait = .skip; s.starredOnly = true
+        try store.save(s)
+        expect(store.load() == s)
+        expect(!(try String(contentsOf: url)).contains("skipPortrait"))
 
         try Data("not json".utf8).write(to: url)
         expect(store.load() == AppState())

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import CryptoKit
 import FinchCore
 import ImageIO
@@ -21,7 +22,14 @@ enum SourceStatus: Sendable { case ok, offline, denied, deleted }
 
 enum Fetch: Sendable {
     case ok(URL, CGImage)   // the local copy and its thumbnail for the menu header
-    case inCloud, unavailable
+    case inCloud, unavailable, portrait   // portrait: skipped because Settings say so
+}
+
+/// How a photo is fitted to the screen. `size` is the primary screen in pixels.
+struct Fit: Sendable {
+    var whole: Bool            // "Show whole photo": never crop
+    var portrait: PortraitMode
+    var size: CGSize
 }
 
 /// The only place that touches the system wallpaper.
@@ -143,7 +151,7 @@ enum Library {
     static func isPortrait(_ p: PhotoRef) -> Bool {
         switch p.kind {
         case .asset:
-            // Photos reports 0 x 0 for some assets (unknown, not portrait); advance() then checks the downloaded copy.
+            // Photos reports 0 x 0 for some assets (unknown, not portrait); materialize() checks the download.
             guard photosAuthorized, let a = asset(p.id), a.pixelWidth > 0 else { return false }
             return a.pixelHeight > a.pixelWidth
         case .file:
@@ -176,54 +184,75 @@ enum Library {
             .filter { cacheKey(of: $0) == key })
     }
 
-    /// Put a local copy of the photo in the cache and return it, or say why not: unavailable (volume
-    /// unplugged, file deleted, not a decodable image, no Photos permission) or only in iCloud.
-    /// The copy keeps the wallpaper alive when the volume goes away, and gives each photo its own
-    /// URL, which matters because macOS caches wallpapers by URL.
-    static func materialize(_ p: PhotoRef, in dir: URL, allowNetwork: Bool) async -> Fetch {
+    /// Put a local, ready-to-show version of the photo in the cache and return it, or say why not:
+    /// unavailable (volume unplugged, file deleted, not a decodable image, no Photos permission), only
+    /// in iCloud, or a portrait photo that Settings say to skip.
+    /// The local file keeps the wallpaper alive when the volume goes away, and gives each photo its
+    /// own URL, which matters because macOS caches wallpapers by URL.
+    /// Names: "<cacheKey>[-<modification time>-<size>][-fit<W>x<H>].<ext>". A file edited in place, or
+    /// shown in another way, gets a new file next to the old one; the coordinator prunes the old one.
+    static func materialize(_ p: PhotoRef, in dir: URL, allowNetwork: Bool, fit: Fit) async -> Fetch {
         let fm = FileManager.default
-        let hit = cached(p, in: dir)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let key = cacheKey(p)
-        let url: URL
-        switch p.kind {
-        case .file:
-            // The full modification time and the size are in the name, so a photo edited in place gets a
-            // fresh copy and a fresh URL. The old copy is left for the coordinator to prune: it may still
-            // be on screen. When the file cannot be reached (volume unplugged), the old copy still serves.
+        var base: String? = key
+        if p.kind == .file {   // nil when the file cannot be reached (volume unplugged)
             let attrs = try? fm.attributesOfItem(atPath: p.id)
-            if let modified = attrs?[.modificationDate] as? Date, let size = attrs?[.size] as? Int {
-                let src = URL(fileURLWithPath: p.id)
-                let name = "\(key)-\(String(modified.timeIntervalSince1970.bitPattern, radix: 16))-\(size)"
-                url = dir.appendingPathComponent(name).appendingPathExtension(src.pathExtension.lowercased())
-                if !fm.fileExists(atPath: url.path) {
-                    do { try fm.copyItem(at: src, to: url) } catch { return .unavailable }
-                }
-            } else if let hit { url = hit } else { return .unavailable }
-        case .asset:
-            if let hit { url = hit; break }
-            guard photosAuthorized, let a = asset(p.id), !Task.isCancelled else { return .unavailable }
-            let options = PHImageRequestOptions()
-            options.version = .current
-            options.deliveryMode = .highQualityFormat   // one callback only
-            options.isNetworkAccessAllowed = allowNetwork
-            // A superseded pick cancels its task, which stops the download. Photos then still calls back.
-            let request = OSAllocatedUnfairLock(initialState: PHInvalidImageRequestID)
-            let result: (Data?, String?, Bool) = await withTaskCancellationHandler {
-                await withCheckedContinuation { done in
-                    let id = PHImageManager.default().requestImageDataAndOrientation(for: a, options: options) { data, uti, _, info in
-                        done.resume(returning: (data, uti, info?[PHImageResultIsInCloudKey] as? Bool ?? false))
-                    }
-                    request.withLock { $0 = id }
-                }
-            } onCancel: {
-                PHImageManager.default().cancelImageRequest(request.withLock { $0 })
+            base = (attrs?[.modificationDate] as? Date).flatMap { modified in
+                (attrs?[.size] as? Int).map { "\(key)-\(String(modified.timeIntervalSince1970.bitPattern, radix: 16))-\($0)" }
             }
-            guard let data = result.0 else { return result.2 ? .inCloud : .unavailable }
-            let ext = UTType(result.1 ?? "public.jpeg")?.preferredFilenameExtension ?? "jpg"
-            url = dir.appendingPathComponent(key).appendingPathExtension(ext)
-            do { try data.write(to: url, options: .atomic) } catch { return .unavailable }
         }
+        let url: URL
+        if let base {
+            let fitted = dir.appendingPathComponent("\(base)-fit\(Int(fit.size.width))x\(Int(fit.size.height)).jpg")
+            if fit.whole || fit.portrait == .blur, fm.fileExists(atPath: fitted.path) {
+                url = fitted
+            } else {
+                // The original image: the file itself, or the plain download of a Photos asset.
+                let original: URL
+                if p.kind == .file {
+                    original = URL(fileURLWithPath: p.id)
+                } else if let plain = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                    .first(where: { $0.deletingPathExtension().lastPathComponent == key }) {
+                    original = plain
+                } else {
+                    guard photosAuthorized, let a = asset(p.id), !Task.isCancelled else { return .unavailable }
+                    let options = PHImageRequestOptions()
+                    options.version = .current
+                    options.deliveryMode = .highQualityFormat   // one callback only
+                    options.isNetworkAccessAllowed = allowNetwork
+                    // A superseded pick cancels its task, which stops the download. Photos then still calls back.
+                    let request = OSAllocatedUnfairLock(initialState: PHInvalidImageRequestID)
+                    let result: (Data?, String?, Bool) = await withTaskCancellationHandler {
+                        await withCheckedContinuation { done in
+                            let id = PHImageManager.default().requestImageDataAndOrientation(for: a, options: options) { data, uti, _, info in
+                                done.resume(returning: (data, uti, info?[PHImageResultIsInCloudKey] as? Bool ?? false))
+                            }
+                            request.withLock { $0 = id }
+                        }
+                    } onCancel: {
+                        PHImageManager.default().cancelImageRequest(request.withLock { $0 })
+                    }
+                    guard let data = result.0 else { return result.2 ? .inCloud : .unavailable }
+                    let ext = UTType(result.1 ?? "public.jpeg")?.preferredFilenameExtension ?? "jpg"
+                    original = dir.appendingPathComponent(key).appendingPathExtension(ext)
+                    do { try data.write(to: original, options: .atomic) } catch { return .unavailable }
+                }
+                let tall = isPortrait(.file(original.path))
+                if tall, fit.portrait == .skip { return .portrait }
+                if fit.whole || (tall && fit.portrait == .blur) {
+                    guard renderFitted(original, to: fitted, size: fit.size) else { return .unavailable }
+                    url = fitted
+                } else if p.kind == .file {
+                    url = dir.appendingPathComponent(base).appendingPathExtension(original.pathExtension.lowercased())
+                    if !fm.fileExists(atPath: url.path) {
+                        do { try fm.copyItem(at: original, to: url) } catch { return .unavailable }
+                    }
+                } else {
+                    url = original
+                }
+            }
+        } else if let hit = cached(p, in: dir) { url = hit } else { return .unavailable }
         // macOS accepts any file as a wallpaper, so make sure this one is an image that decodes.
         guard let thumb = thumbnail(url, maxPixel: 320) else {
             log("not a decodable image: \(p.id)")
@@ -231,6 +260,31 @@ enum Library {
             return .unavailable
         }
         return .ok(url, thumb)
+    }
+
+    /// The whole photo, scaled to fit a canvas of `size` pixels, over a blurred copy of itself that
+    /// fills the canvas (as John's Background Switcher does). Written as JPEG.
+    static func renderFitted(_ src: URL, to dst: URL, size: CGSize) -> Bool {
+        guard let image = CIImage(contentsOf: src, options: [.applyOrientationProperty: true]),
+              !image.extent.isEmpty, !image.extent.isInfinite else { return false }
+        let canvas = CGRect(origin: .zero, size: size)
+        func centred(_ i: CIImage) -> CIImage {
+            i.transformed(by: CGAffineTransform(translationX: (canvas.midX - i.extent.midX).rounded(), y: (canvas.midY - i.extent.midY).rounded()))
+        }
+        func scaled(_ s: CGFloat) -> CIImage { image.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: s]) }
+        let e = image.extent
+        let back = centred(scaled(max(size.width / e.width, size.height / e.height)))
+            .clampedToExtent().applyingGaussianBlur(sigma: max(size.width, size.height) / 40).cropped(to: canvas)
+        let out = centred(scaled(min(size.width / e.width, size.height / e.height))).composited(over: back).cropped(to: canvas)
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        do {
+            try CIContext().writeJPEGRepresentation(of: out, to: dst, colorSpace: space,
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.9])
+            return true
+        } catch {
+            log("could not render \(src.lastPathComponent): \(error)")
+            return false
+        }
     }
 
     static func thumbnail(_ url: URL, maxPixel: Int) -> CGImage? {

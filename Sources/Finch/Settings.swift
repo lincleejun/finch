@@ -98,9 +98,13 @@ private struct GeneralTab: View {
             Toggle(L("Launch at login", "登录时启动"), isOn: Binding(get: { c.launchAtLogin }, set: { c.launchAtLogin = $0 }))
             Picker(L("Display", "显示方式"), selection: $c.state.fill) {
                 Text(L("Fill screen", "填满")).tag(true)
-                Text(L("Show whole photo", "完整显示")).tag(false)
+                Text(L("Show whole photo, blurred background", "完整显示，背景模糊")).tag(false)
             }
-            Toggle(L("Skip portrait photos", "跳过竖幅照片"), isOn: $c.state.skipPortrait)
+            Picker(L("Portrait photos", "竖幅照片"), selection: $c.state.portrait) {
+                Text(L("Fit with blurred background", "完整显示，背景模糊")).tag(PortraitMode.blur)
+                Text(L("Skip", "跳过")).tag(PortraitMode.skip)
+                Text(L("Crop to fill", "裁剪填满")).tag(PortraitMode.crop)
+            }
             Toggle(L("Download photos stored only in iCloud", "下载仅存于 iCloud 的照片"), isOn: $c.state.allowICloud)
 
             Section(L("Global shortcuts", "全局快捷键")) {
