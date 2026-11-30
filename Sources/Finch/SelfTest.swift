@@ -23,6 +23,7 @@ enum SelfTest {
 
             let first = c.state.current
             c.next(); await settle()
+            for _ in 0..<5 where c.state.current == first { await settle() }   // a sleeping disk takes a while to copy from
             check(c.state.current != first, "next shows a different photo")
             check(onScreen() == c.currentURL?.path, "the system wallpaper follows")
             let second = c.state.current
@@ -60,12 +61,152 @@ enum SelfTest {
             check(Store(url: URL(fileURLWithPath: ProcessInfo.processInfo.environment["FINCH_HOME"]!).appendingPathComponent("state.json")).load() == c.state,
                   "state on disk matches memory")
 
+            let fm = FileManager.default
+            let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FINCH_HOME"]!)
+            let store = Store(url: home.appendingPathComponent("state.json"))
+            let main = c.state.sources[0].id
+            @MainActor func source(_ dir: URL) -> UUID { c.state.sources.first { $0.path == dir.path }!.id }
+            @MainActor func header(_ m: NSMenu) -> String {
+                (m.items.first?.view?.subviews ?? []).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " | ")
+            }
+
+            c.solo(nil); c.enableAll()
+            check(c.state.starredEnabled && c.state.sources.allSatisfy(\.enabled), "\"All Sources\" restores everything after \"Use Only\"")
+            check(c.setHotkey("star", c.state.hotkeys["next"]!) == "next" && c.state.hotkeys["star"] == nil,
+                  "a shortcut already used by another Finch action is rejected and that action is named")
+
+            // A second folder with one photo, to untick, edit and move.
+            let extra = home.appendingPathComponent("extra"), x = extra.appendingPathComponent("x.jpg")
+            try? fm.removeItem(at: extra)
+            try! fm.createDirectory(at: extra, withIntermediateDirectories: true)
+            try! fm.copyItem(atPath: c.state.current!.id, toPath: x.path)
+            c.addFolders([extra]); await settle()
+            c.solo(source(extra)); c.next(); await settle()
+            check(c.state.current == .file(x.path), "a newly added folder is used")
+            let copy = c.currentURL!
+            let edited = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 3600).rounded(.down))
+            try! fm.setAttributes([.modificationDate: edited], ofItemAtPath: x.path)
+            c.next(); await settle()
+            check(c.state.current == .file(x.path) && c.currentURL != copy && !fm.fileExists(atPath: copy.path),
+                  "a photo edited in place gets a fresh local copy, and the old copy is pruned")
+            let copy2 = c.currentURL!
+            try! fm.setAttributes([.modificationDate: edited.addingTimeInterval(0.25)], ofItemAtPath: x.path)
+            c.next(); await settle()
+            check(c.currentURL != copy2, "…also when it is edited again within the same second")
+            let copy3 = c.currentURL!
+            let handle = try! FileHandle(forWritingTo: x)
+            handle.seekToEndOfFile(); handle.write(Data(count: 16)); try! handle.close()
+            try! fm.setAttributes([.modificationDate: edited.addingTimeInterval(0.25)], ofItemAtPath: x.path)
+            c.next(); await settle()
+            check(c.currentURL != copy3, "…or keeps its time but changes size")
+            c.toggleStar()
+            for _ in 0..<4 { c.previous(); await settle() }   // x is in the history four times by now
+            check(c.state.current != .file(x.path), "previous leaves the second folder's photo")
+            c.solo(main); c.next(); await settle()
+            check(c.state.current != .file(x.path) && c.pool.contains(c.state.current!),
+                  "next through history skips a photo whose source was unticked")
+            let moved = extra.appendingPathComponent("renamed.jpg")
+            try! fm.moveItem(at: x, to: moved)
+            c.rescan(); await settle()
+            check(c.state.starred.contains(.file(moved.path)) && !c.state.starred.contains(.file(x.path)),
+                  "a star follows its file when the file is renamed")
+
+            // Honest status: a folder with nothing but a portrait photo.
+            let tall = home.appendingPathComponent("portrait")
+            try? fm.createDirectory(at: tall, withIntermediateDirectories: true)
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 100, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            try! rep.representation(using: .png, properties: [:])!.write(to: tall.appendingPathComponent("tall.png"))
+            c.addFolders([tall]); await settle()
+            let before = c.state.current
+            c.solo(source(tall)); c.next(); await settle()
+            let stuck = NSMenu()
+            menu.menuNeedsUpdate(stuck)
+            print("[header] " + header(stuck))
+            check(c.problem != nil && header(stuck).contains(c.problem!), "an all-portrait folder: the header says why nothing is shown")
+            check(c.state.current == before, "…and the photo on screen stays")
+            check(stuck.items.contains { $0.title == L("Next", "下一张") && $0.isEnabled }, "…and Next stays enabled, as a retry")
+            snapshot(stuck.items.first?.view, to: "header-problem.png")
+            let wide = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 200, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                                        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            try! wide.representation(using: .png, properties: [:])!.write(to: tall.appendingPathComponent("tall.png"))
+            c.next(); await settle()
+            check(c.problem == nil && c.state.current == .file(tall.appendingPathComponent("tall.png").path),
+                  "once the photo is fixed in place, Next rescans and shows it")
+
+            // A file that is not an image must not become the wallpaper.
+            let bad = home.appendingPathComponent("bad")
+            try? fm.createDirectory(at: bad, withIntermediateDirectories: true)
+            try! Data((0..<4096).map { _ in UInt8.random(in: 0...255) }).write(to: bad.appendingPathComponent("noise.jpg"))
+            c.addFolders([bad]); await settle()
+            let shown = c.state.current, shownURL = c.currentURL
+            c.solo(source(bad)); c.next(); await settle()
+            check(c.state.current == shown && c.currentURL == shownURL && onScreen() == shownURL?.path && c.problem != nil,
+                  "a .jpg that does not decode is not shown or recorded, and the header says so: \(c.problem ?? "")")
+            c.rescan(); await settle()
+            check(c.problem == nil, "a completed rescan clears the message")
+            c.rescan(); c.next(); await settle()
+            check(c.problem != nil, "…but a scan running alongside a failed pick does not hide that pick's message")
+            c.rescan(); await settle()
+
+            // A pick that is still copying when its source gets unticked is dropped.
+            c.solo(main); c.next(); await Task.yield()
+            c.solo(source(extra)); await settle()
+            check(c.pool.contains(c.state.current!), "a pick that finishes after its source was unticked is not shown")
+
+            if Library.photosAuthorized {
+                c.addAlbum(id: "00000000-0000-0000-0000-000000000000/L0/040", name: "gone"); await settle()
+                check(c.status[c.state.sources.last!.id] == .deleted, "a Photos album that no longer exists is marked deleted, not offline")
+                c.remove(c.state.sources.last!.id)
+            }
+            c.enableAll()
+            check(c.problem == nil, "no message is left behind")
+
+            if Library.photosAuthorized {
+                let albums = Library.albums()
+                check(albums.allSatisfy { $0.count > 0 }, "the album picker lists only albums with images (\(albums.count) of them)")
+            }
+
             let m = NSMenu()
             menu.menuNeedsUpdate(m)
             print("--- menu")
             dump(m, indent: "")
             snapshot(m.items.first?.view, to: "header.png")
             snapshot(settings, to: "settings.png")
+
+            // Relaunches: a fresh Coordinator on the same home does what a new process would do.
+            // `c` is not touched from here on.
+            await settle()
+            let due = c.state.nextChange!
+            let c2 = Coordinator(); c2.start(); await settle()
+            check(c2.state.current == c.state.current && abs(c2.nextFire!.timeIntervalSince(due)) < 0.5,
+                  "relaunch keeps the photo and waits for the remainder of the interval, not a full one")
+            var s = c2.state
+            s.nextChange = Date().addingTimeInterval(-60)
+            try! store.save(s)
+            let c3 = Coordinator(); c3.start(); await settle()
+            check(c3.state.current != s.current && abs(c3.nextFire!.timeIntervalSinceNow - s.interval) < 5,
+                  "relaunch after the deadline has passed changes once and starts a new interval")
+            let cache = home.appendingPathComponent("Cache")
+            s = c3.state
+            try! fm.removeItem(at: cache)
+            let c3b = Coordinator(); c3b.start(); await settle()
+            check(c3b.state.current == s.current && c3b.currentURL.map { fm.fileExists(atPath: $0.path) } == true
+                  && abs(c3b.nextFire!.timeIntervalSince(s.nextChange!)) < 0.5,
+                  "relaunch with an empty cache shows the same photo again and keeps the deadline")
+            s.paused = true; s.nextChange = nil
+            try! store.save(s)
+            try! fm.removeItem(at: cache)
+            let c4 = Coordinator(); c4.start(); await settle()
+            check(c4.state.current == s.current && c4.currentURL.map { fm.fileExists(atPath: $0.path) } == true
+                  && onScreen() == c4.currentURL?.path && c4.nextFire == nil,
+                  "paused relaunch with an empty cache shows the same photo again")
+            s.push(.file("/nonexistent-finch-test/gone.jpg"))
+            try! store.save(s)
+            try! fm.removeItem(at: cache)
+            let c5 = Coordinator(); c5.start(); await settle()
+            check(c5.state.current == s.current && c5.currentURL == nil && c5.state.history == s.history,
+                  "paused relaunch whose photo is unavailable holds instead of advancing")
             print("self-test passed")
             exit(0)
         }
@@ -89,6 +230,7 @@ enum SelfTest {
     private static func snapshot(_ view: NSView?, to name: String) {
         guard let view, let home = ProcessInfo.processInfo.environment["FINCH_HOME"] else { return }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)   // the bitmap is white, so dark-mode text would vanish
         window.contentView?.addSubview(view)
         window.contentView?.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }

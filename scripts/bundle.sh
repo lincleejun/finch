@@ -23,6 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>cc.outman.finch</string>
   <key>CFBundleExecutable</key><string>Finch</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -39,6 +40,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# App icon, drawn by scripts/make-icon.swift. Without iconutil the app keeps the generic icon.
+if command -v iconutil >/dev/null 2>&1; then
+  ICONSET="$(mktemp -d)/AppIcon.iconset"
+  mkdir -p "$ICONSET" "$APP/Contents/Resources"
+  swift scripts/make-icon.swift "$ICONSET" && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" \
+    || echo "warning: could not make the app icon" >&2
+  rm -rf "$(dirname "$ICONSET")"
+fi
 
 codesign --force --sign "${SIGN_ID:--}" "$APP"
 echo "Built $APP ($VERSION)"

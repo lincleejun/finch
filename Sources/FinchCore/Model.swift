@@ -63,8 +63,10 @@ public struct AppState: Codable, Equatable, Sendable {
     public var cursor = -1                // index of the photo on screen
     public var fill = true
     public var skipPortrait = true
-    public var allowICloud = false
+    public var allowICloud = true
     public var hotkeys: [String: Hotkey] = [:]
+    public var nextChange: Date?                    // when the timer is due; survives restarts
+    public var starBookmarks: [String: Data] = [:]  // starred file path -> bookmark, to follow moves
 
     public init() {}
 
@@ -79,6 +81,7 @@ public struct AppState: Codable, Equatable, Sendable {
         try get(.paused, &paused); try get(.history, &history); try get(.cursor, &cursor)
         try get(.fill, &fill); try get(.skipPortrait, &skipPortrait)
         try get(.allowICloud, &allowICloud); try get(.hotkeys, &hotkeys)
+        try get(.nextChange, &nextChange); try get(.starBookmarks, &starBookmarks)
         if !history.indices.contains(cursor) { cursor = history.count - 1 }
     }
 
@@ -94,7 +97,25 @@ public struct AppState: Codable, Equatable, Sendable {
     public func isStarred(_ p: PhotoRef) -> Bool { starred.contains(p) }
 
     public mutating func toggleStar(_ p: PhotoRef) {
-        if let i = starred.firstIndex(of: p) { starred.remove(at: i) } else { starred.append(p) }
+        if let i = starred.firstIndex(of: p) { starred.remove(at: i); starBookmarks[p.id] = nil } else { starred.append(p) }
+    }
+
+    /// Where "next" goes after "previous": the nearest later history entry that is still in the pool.
+    public func forwardIndex(in pool: Set<PhotoRef>) -> Int? {
+        history.indices.first { $0 > cursor && pool.contains(history[$0]) }
+    }
+
+    /// The other action that already uses this key combination, if any.
+    public func hotkeyOwner(of key: Hotkey, except name: String) -> String? {
+        hotkeys.keys.sorted().first { $0 != name && hotkeys[$0]!.keyCode == key.keyCode && hotkeys[$0]!.modifiers == key.modifiers }
+    }
+
+    /// A starred file moved: keep the star, the bookmark and the history pointing at it.
+    public mutating func relocate(_ old: String, to new: String) {
+        let a = PhotoRef.file(old), b = PhotoRef.file(new)
+        starred = starred.map { $0 == a ? b : $0 }
+        history = history.map { $0 == a ? b : $0 }
+        starBookmarks[new] = starBookmarks.removeValue(forKey: old)
     }
 }
 
@@ -132,11 +153,11 @@ public struct Store: Sendable {
         }
     }
 
-    public func save(_ state: AppState) {
+    public func save(_ state: AppState) throws {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? enc.encode(state) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        let data = try enc.encode(state)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 }

@@ -4,6 +4,7 @@ import FinchCore
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
+import os
 
 /// English / Chinese, picked from the system language. No resource bundle needed.
 func L(_ en: String, _ zh: String) -> String {
@@ -16,21 +17,34 @@ func log(_ message: @autoclosure () -> String) {
     if debugLogging { FileHandle.standardError.write(Data("finch: \(message())\n".utf8)) }
 }
 
-enum SourceStatus: Sendable { case ok, offline, denied }
+enum SourceStatus: Sendable { case ok, offline, denied, deleted }
+
+enum Fetch: Sendable {
+    case ok(URL, CGImage)   // the local copy and its thumbnail for the menu header
+    case inCloud, unavailable
+}
 
 /// The only place that touches the system wallpaper.
 /// macOS has no "all Spaces" API: this sets the current Space of every screen,
 /// and the coordinator calls it again whenever the active Space changes.
 enum Wallpaper {
-    static func apply(_ url: URL, fill: Bool, force: Bool = false) {
+    /// False when setting it failed on every screen that needed it.
+    @discardableResult
+    static func apply(_ url: URL, fill: Bool, force: Bool = false) -> Bool {
         let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
             .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
             .allowClipping: fill,
         ]
+        var tried = 0, failed = 0
         for screen in NSScreen.screens
         where force || NSWorkspace.shared.desktopImageURL(for: screen)?.path != url.path {
-            try? NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options)
+            tried += 1
+            do { try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options) } catch {
+                failed += 1
+                log("setDesktopImageURL failed for \(url.lastPathComponent): \(error)")
+            }
         }
+        return tried == 0 || failed < tried
     }
 }
 
@@ -49,8 +63,9 @@ enum Library {
         case .folder:
             var path = source.path
             var stale = false
+            // .withoutMounting: resolving must never bring back a volume the user has just ejected.
             if let b = source.bookmark,
-               let u = try? URL(resolvingBookmarkData: b, options: [], bookmarkDataIsStale: &stale) {
+               let u = try? URL(resolvingBookmarkData: b, options: .withoutMounting, bookmarkDataIsStale: &stale) {
                 path = u.path
             }
             var isDir: ObjCBool = false
@@ -70,7 +85,7 @@ enum Library {
             guard photosAuthorized else { return ([], .denied, nil) }
             guard let id = source.albumID,
                   let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
-            else { return ([], .offline, nil) }
+            else { return ([], .deleted, nil) }
             let options = PHFetchOptions()
             options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
             var refs: [PhotoRef] = []
@@ -81,14 +96,31 @@ enum Library {
         }
     }
 
-    static func albums() -> [(id: String, name: String)] {
-        var out: [(String, String)] = []
+    /// Albums that contain images, the user's own before the smart ones.
+    static func albums() -> [(id: String, name: String, count: Int)] {
+        let images = PHFetchOptions()
+        images.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        var out: [(String, String, Int)] = []
         for type in [PHAssetCollectionType.album, .smartAlbum] {
             PHAssetCollection.fetchAssetCollections(with: type, subtype: .any, options: nil).enumerateObjects { c, _, _ in
-                if let name = c.localizedTitle { out.append((c.localIdentifier, name)) }
+                let count = PHAsset.fetchAssets(in: c, options: images).count
+                if count > 0, let name = c.localizedTitle { out.append((c.localIdentifier, name, count)) }
             }
         }
         return out
+    }
+
+    /// Starred files that left their path and whose bookmark now resolves elsewhere: old path -> new path.
+    static func movedStars(_ bookmarks: [String: Data]) -> [String: String] {
+        var moved: [String: String] = [:]
+        for (path, b) in bookmarks where !FileManager.default.fileExists(atPath: path) {
+            var stale = false
+            if let u = try? URL(resolvingBookmarkData: b, options: .withoutMounting, bookmarkDataIsStale: &stale),
+               u.path != path, !u.path.contains("/.Trash"), FileManager.default.fileExists(atPath: u.path) {
+                moved[path] = u.path
+            }
+        }
+        return moved
     }
 
     static func asset(_ id: String) -> PHAsset? {
@@ -111,7 +143,8 @@ enum Library {
     static func isPortrait(_ p: PhotoRef) -> Bool {
         switch p.kind {
         case .asset:
-            guard photosAuthorized, let a = asset(p.id) else { return false }
+            // Photos reports 0 x 0 for some assets (unknown, not portrait); advance() then checks the downloaded copy.
+            guard photosAuthorized, let a = asset(p.id), a.pixelWidth > 0 else { return false }
             return a.pixelHeight > a.pixelWidth
         case .file:
             guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: p.id) as CFURL, nil),
@@ -127,52 +160,86 @@ enum Library {
         SHA256.hash(data: Data((p.kind.rawValue + p.id).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func cached(_ p: PhotoRef, in dir: URL) -> URL? {
-        let key = cacheKey(p)
-        return (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))?
-            .first { $0.deletingPathExtension().lastPathComponent == key }
+    /// Cache files are named "<cacheKey>[-<modification time>-<size>].<ext>": a file edited in place
+    /// gets a new copy next to the old one.
+    static func cacheKey(of file: URL) -> String { String(file.lastPathComponent.prefix(16)) }
+
+    /// The copy most recently put in the cache.
+    static func newest(_ files: [URL]) -> URL? {
+        func added(_ f: URL) -> Date { (try? f.resourceValues(forKeys: [.addedToDirectoryDateKey]).addedToDirectoryDate) ?? .distantPast }
+        return files.max { added($0) < added($1) }
     }
 
-    /// Put a local copy of the photo in the cache and return it; nil when the photo is unavailable
-    /// (volume unplugged, file deleted, iCloud-only with downloads off, no Photos permission).
+    static func cached(_ p: PhotoRef, in dir: URL) -> URL? {
+        let key = cacheKey(p)
+        return newest(((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { cacheKey(of: $0) == key })
+    }
+
+    /// Put a local copy of the photo in the cache and return it, or say why not: unavailable (volume
+    /// unplugged, file deleted, not a decodable image, no Photos permission) or only in iCloud.
     /// The copy keeps the wallpaper alive when the volume goes away, and gives each photo its own
     /// URL, which matters because macOS caches wallpapers by URL.
-    // ponytail: a file edited in place keeps its old copy until it leaves the 20-photo history.
-    static func materialize(_ p: PhotoRef, in dir: URL, allowNetwork: Bool) async -> URL? {
-        if let hit = cached(p, in: dir) { return hit }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    static func materialize(_ p: PhotoRef, in dir: URL, allowNetwork: Bool) async -> Fetch {
+        let fm = FileManager.default
+        let hit = cached(p, in: dir)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let key = cacheKey(p)
+        let url: URL
         switch p.kind {
         case .file:
-            let src = URL(fileURLWithPath: p.id)
-            let dst = dir.appendingPathComponent(key).appendingPathExtension(src.pathExtension.lowercased())
-            do { try FileManager.default.copyItem(at: src, to: dst); return dst } catch { return nil }
+            // The full modification time and the size are in the name, so a photo edited in place gets a
+            // fresh copy and a fresh URL. The old copy is left for the coordinator to prune: it may still
+            // be on screen. When the file cannot be reached (volume unplugged), the old copy still serves.
+            let attrs = try? fm.attributesOfItem(atPath: p.id)
+            if let modified = attrs?[.modificationDate] as? Date, let size = attrs?[.size] as? Int {
+                let src = URL(fileURLWithPath: p.id)
+                let name = "\(key)-\(String(modified.timeIntervalSince1970.bitPattern, radix: 16))-\(size)"
+                url = dir.appendingPathComponent(name).appendingPathExtension(src.pathExtension.lowercased())
+                if !fm.fileExists(atPath: url.path) {
+                    do { try fm.copyItem(at: src, to: url) } catch { return .unavailable }
+                }
+            } else if let hit { url = hit } else { return .unavailable }
         case .asset:
-            guard photosAuthorized, let a = asset(p.id) else { return nil }
+            if let hit { url = hit; break }
+            guard photosAuthorized, let a = asset(p.id), !Task.isCancelled else { return .unavailable }
             let options = PHImageRequestOptions()
             options.version = .current
             options.deliveryMode = .highQualityFormat   // one callback only
             options.isNetworkAccessAllowed = allowNetwork
-            let result: (Data, String)? = await withCheckedContinuation { done in
-                PHImageManager.default().requestImageDataAndOrientation(for: a, options: options) { data, uti, _, _ in
-                    if let data { done.resume(returning: (data, uti ?? "public.jpeg")) } else { done.resume(returning: nil) }
+            // A superseded pick cancels its task, which stops the download. Photos then still calls back.
+            let request = OSAllocatedUnfairLock(initialState: PHInvalidImageRequestID)
+            let result: (Data?, String?, Bool) = await withTaskCancellationHandler {
+                await withCheckedContinuation { done in
+                    let id = PHImageManager.default().requestImageDataAndOrientation(for: a, options: options) { data, uti, _, info in
+                        done.resume(returning: (data, uti, info?[PHImageResultIsInCloudKey] as? Bool ?? false))
+                    }
+                    request.withLock { $0 = id }
                 }
+            } onCancel: {
+                PHImageManager.default().cancelImageRequest(request.withLock { $0 })
             }
-            guard let (data, uti) = result else { return nil }
-            let ext = UTType(uti)?.preferredFilenameExtension ?? "jpg"
-            let dst = dir.appendingPathComponent(key).appendingPathExtension(ext)
-            do { try data.write(to: dst, options: .atomic); return dst } catch { return nil }
+            guard let data = result.0 else { return result.2 ? .inCloud : .unavailable }
+            let ext = UTType(result.1 ?? "public.jpeg")?.preferredFilenameExtension ?? "jpg"
+            url = dir.appendingPathComponent(key).appendingPathExtension(ext)
+            do { try data.write(to: url, options: .atomic) } catch { return .unavailable }
         }
+        // macOS accepts any file as a wallpaper, so make sure this one is an image that decodes.
+        guard let thumb = thumbnail(url, maxPixel: 320) else {
+            log("not a decodable image: \(p.id)")
+            try? fm.removeItem(at: url)
+            return .unavailable
+        }
+        return .ok(url, thumb)
     }
 
-    static func thumbnail(_ url: URL, maxPixel: Int) -> NSImage? {
+    static func thumbnail(_ url: URL, maxPixel: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: cg, size: .zero)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
     }
 }

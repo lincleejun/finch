@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = MenuController(coordinator) { [weak self] in self?.openSettings() }
         self.menu = menu
         coordinator.onChange = { [weak menu] in menu?.refreshIcon() }
+        coordinator.onStarHotkey = { [weak menu] in menu?.flashStar() }
         coordinator.start()
         if ProcessInfo.processInfo.environment["FINCH_SELFTEST"] != nil {
             let view = NSHostingView(rootView: SettingsView(c: coordinator))
@@ -34,6 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 MainActor.assumeIsolated {
+    // Two instances would fight over the wallpaper and overwrite each other's state. FINCH_HOME runs
+    // (tests, development) have their own state and may run side by side.
+    if ProcessInfo.processInfo.environment["FINCH_HOME"] == nil, let id = Bundle.main.bundleIdentifier,
+       NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+        log("another Finch is already running")
+        exit(0)
+    }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate

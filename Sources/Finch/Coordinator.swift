@@ -11,11 +11,13 @@ final class Coordinator: ObservableObject {
     @Published var state: AppState {
         didSet {
             guard state != oldValue else { return }
-            store.save(state)
+            do { try store.save(state) } catch { log("could not save state: \(error)") }
             if state.fill != oldValue.fill, let url = currentURL { Wallpaper.apply(url, fill: state.fill, force: true) }
             if state.hotkeys != oldValue.hotkeys { registerHotkeys() }
-            // Settings edits sources directly; start showing photos if this made the pool usable.
-            if state.sources.map(\.enabled) != oldValue.sources.map(\.enabled) || state.starredEnabled != oldValue.starredEnabled {
+            // Settings edits these directly; what the next pick can use has changed, so try again.
+            if state.sources.map(\.enabled) != oldValue.sources.map(\.enabled) || state.starredEnabled != oldValue.starredEnabled
+                || state.skipPortrait != oldValue.skipPortrait || state.allowICloud != oldValue.allowICloud {
+                problem = nil
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.poolChanged() } }
             }
             onChange?()
@@ -25,16 +27,27 @@ final class Coordinator: ObservableObject {
     @Published private(set) var status: [UUID: SourceStatus] = [:]
     @Published private(set) var cacheBytes = 0
     @Published private(set) var hotkeyConflicts: Set<String> = []
+    /// Why the last pick found nothing to show; nil when all is well.
+    @Published private(set) var problem: String?
 
     private(set) var nextFire: Date?
     private(set) var currentURL: URL?
+    private(set) var thumbnail: CGImage?   // for the menu header; made off the main thread, once per photo
     var onChange: (() -> Void)?
+    var onStarHotkey: (() -> Void)?
 
     private let store: Store
     private let cacheDir: URL
     private var deck = Deck()
     private var timer: Timer?
     private var generation = 0   // drops results of superseded async work
+    private var work: Task<Void, Never>?
+    private var fullScan = (running: false, again: false)
+    private var pickAfterScan = false
+    private var problemGen = 0   // the pick that set `problem`
+    private var scanSeq = 0
+    private var applied: [UUID: Int] = [:]   // per source: the newest scan whose result is in `index`
+    private var lastScan = Date.distantPast
 
     init() {
         let fm = FileManager.default
@@ -57,20 +70,27 @@ final class Coordinator: ObservableObject {
             MainActor.assumeIsolated { self?.reapply(reason: "woke"); self?.catchUpAfterSleep() }
         }
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.rescan() }
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let volume = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path
+                let mounted = note.name == NSWorkspace.didMountNotification
+                MainActor.assumeIsolated { self?.volumeChanged(volume, mounted: mounted) }
             }
         }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reapply(reason: "displays changed") } }
 
-        if let p = state.current { currentURL = Library.cached(p, in: cacheDir) }
+        if let p = state.current, let url = Library.cached(p, in: cacheDir) {
+            currentURL = url
+            Task {
+                let thumb = await Task.detached { Library.thumbnail(url, maxPixel: 320) }.value
+                if currentURL == url { thumbnail = thumb }
+            }
+        }
         reapply(reason: "launch")
         registerHotkeys()
         refreshCacheSize()
-        rescan()
-        schedule()
+        rescan()   // the timer is armed in poolChanged(), once the pool is known
     }
 
     // MARK: Pool
@@ -87,32 +107,97 @@ final class Coordinator: ObservableObject {
         return state.isStarred(p) ? L("Starred", "已标星") : ""
     }
 
-    func rescan() {
-        let sources = state.sources
+    /// Scans all sources, or only the given ones, and merges the results. Full scans never overlap:
+    /// one asked for while another runs becomes a single follow-up.
+    func rescan(_ only: [Source]? = nil) {
+        let sources = only ?? state.sources
+        if only == nil {
+            if fullScan.running { fullScan.again = true; return }
+            fullScan.running = true
+            lastScan = Date()
+        } else if sources.isEmpty { return }
+        scanSeq += 1
+        let seq = scanSeq, bookmarks = state.starBookmarks, picksBefore = generation
+        let unmarked = state.starred.filter { $0.kind == .file && bookmarks[$0.id] == nil }.map(\.id)
         DispatchQueue.global(qos: .utility).async {
             let results = sources.map { ($0.id, Library.scan($0)) }
+            let moved = Library.movedStars(bookmarks)
+            // Stars from before bookmarks existed, or made while the file was unreachable, get one now.
+            let fresh = unmarked.compactMap { path in (try? URL(fileURLWithPath: path).bookmarkData()).map { (path, $0) } }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.index = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0.1.refs) })
-                    self.status = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0.1.status) })
-                    for (id, r) in results {
-                        if let i = self.state.sources.firstIndex(where: { $0.id == id }),
-                           let path = r.path, self.state.sources[i].path != path {
-                            self.state.sources[i].path = path
-                        }
+                    // Scans can finish out of order: an older one never overwrites a newer result for a source.
+                    for (id, r) in results where seq > self.applied[id] ?? 0 {
+                        guard let i = self.state.sources.firstIndex(where: { $0.id == id }) else { continue }
+                        self.applied[id] = seq
+                        self.index[id] = r.refs
+                        self.status[id] = r.status
+                        if let path = r.path, self.state.sources[i].path != path { self.state.sources[i].path = path }
                     }
+                    var s = self.state
+                    for (old, new) in moved where s.starBookmarks[old] != nil {
+                        log("starred file moved: \(old) -> \(new)")
+                        s.relocate(old, to: new)
+                    }
+                    for (path, b) in fresh where s.isStarred(.file(path)) && s.starBookmarks[path] == nil { s.starBookmarks[path] = b }
+                    self.state = s
                     log("scan: " + results.map { "\($0.1.refs.count) \($0.1.status)" }.joined(separator: ", "))
-                    self.poolChanged()
+                    // The next pick finds out afresh. A message from a pick made during this scan stays.
+                    if self.problemGen <= picksBefore { self.problem = nil }
+                    if self.pickAfterScan, self.currentURL != nil { self.run { gen in await self.advance(gen) } } else { self.poolChanged() }
+                    self.pickAfterScan = false
+                    if only == nil {
+                        self.fullScan.running = false
+                        if self.fullScan.again { self.fullScan.again = false; self.rescan() }
+                    }
                 }
             }
         }
     }
 
+    /// A volume came or went: rescan only the folders on it, plus, on mount, the folders that are
+    /// offline (a renamed volume comes back under another path). Scanning never mounts anything, so
+    /// an ejected volume stays ejected.
+    private func volumeChanged(_ volume: String?, mounted: Bool) {
+        log("volume \(mounted ? "mounted" : "unmounted"): \(volume ?? "?")")
+        rescan(state.sources.filter { s in
+            guard s.kind == .folder, let path = s.path else { return false }
+            guard let volume else { return true }
+            return path == volume || path.hasPrefix(volume + "/") || (mounted && status[s.id] != .ok)
+        })
+    }
+
     /// A pool change only affects the next pick; it never replaces the photo on screen
     /// and never restarts a running timer.
     private func poolChanged() {
-        if currentURL == nil, !pool.isEmpty { next() } else if timer == nil { schedule() }
+        if currentURL == nil, let p = state.current {
+            restore(p)
+        } else if currentURL == nil, !pool.isEmpty {
+            if problem == nil { next() }   // with a problem and nothing changed, the timer retries
+        } else if timer == nil {
+            resumeTimer()
+        }
         onChange?()
+    }
+
+    /// The saved current photo has no local copy (cache cleared, first launch on this Mac): fetch it
+    /// again instead of showing a different photo. If it is unavailable, hold while paused and try
+    /// again when the pool changes; otherwise move on.
+    private func restore(_ p: PhotoRef) {
+        run { gen in
+            let fetch = await self.materialize(p)
+            guard gen == self.generation else { return }
+            if case .ok(let url, let thumb) = fetch {
+                log("restored \(p.id)")
+                self.currentURL = url
+                self.thumbnail = thumb
+                Wallpaper.apply(url, fill: self.state.fill)
+                if self.timer == nil { self.resumeTimer() }
+                self.onChange?()
+            } else if !self.state.paused {
+                await self.advance(gen)
+            }
+        }
     }
 
     // MARK: Sources
@@ -152,6 +237,13 @@ final class Coordinator: ObservableObject {
         poolChanged()
     }
 
+    /// Undoes "Use Only".
+    func enableAll() {
+        for i in state.sources.indices { state.sources[i].enabled = true }
+        state.starredEnabled = true
+        poolChanged()
+    }
+
     func requestPhotos() async -> Bool {
         if !Library.photosAuthorized { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
         if Library.photosAuthorized { rescan() }
@@ -160,16 +252,22 @@ final class Coordinator: ObservableObject {
 
     // MARK: Showing photos
 
-    func next() { run { gen in await self.advance(gen) } }
+    func next() {
+        // Nothing was usable last time: look at the sources again first, then pick.
+        if problem != nil { pickAfterScan = true; return rescan() }
+        // Pick up files added since the last scan. This pick still uses the old list.
+        if Date().timeIntervalSince(lastScan) > 600 { rescan() }
+        run { gen in await self.advance(gen) }
+    }
 
     func previous() {
         run { gen in
             var i = self.state.cursor - 1
             while i >= 0 {
-                if let url = await self.materialize(self.state.history[i]) {
-                    guard gen == self.generation else { return }
-                    self.state.cursor = i
-                    self.commit(url)
+                let fetch = await self.materialize(self.state.history[i])
+                guard gen == self.generation else { return }
+                if case .ok(let url, let thumb) = fetch {
+                    self.show(url, thumb) { self.state.cursor = i }
                     return
                 }
                 i -= 1
@@ -182,44 +280,77 @@ final class Coordinator: ObservableObject {
     private func run(_ work: @escaping (Int) async -> Void) {
         generation += 1
         let gen = generation
-        Task { await work(gen) }
+        self.work?.cancel()   // stops a Photos download nobody is waiting for any more
+        self.work = Task { await work(gen) }
     }
 
     private func advance(_ gen: Int) async {
-        // After "previous", "next" walks forward through history before drawing new photos.
-        if state.cursor < state.history.count - 1, let url = await materialize(state.history[state.cursor + 1]) {
-            guard gen == generation else { return }
-            state.cursor += 1
-            commit(url)
-            return
-        }
         let pool = self.pool
-        let skipPortrait = state.skipPortrait
-        for _ in 0..<pool.count {
-            guard let p = deck.draw(from: pool, current: state.current) else { break }
-            if skipPortrait, await Task.detached(operation: { Library.isPortrait(p) }).value { log("skip portrait \(p.id)"); continue }
-            guard let url = await materialize(p) else { log("unavailable \(p.id)"); continue }   // offline, deleted, iCloud-only
+        // After "previous", "next" walks forward through history, but only through photos that are
+        // still in the ticked sources.
+        if let i = state.forwardIndex(in: pool), case .ok(let url, let thumb) = await materialize(state.history[i]) {
             guard gen == generation else { return }
-            state.push(p)
-            commit(url)
-            return
+            guard self.pool.contains(state.history[i]) else { return await advance(gen) }
+            if show(url, thumb, record: { state.cursor = i }) { return }
+        }
+        let skipPortrait = state.skipPortrait
+        var tried = Set<PhotoRef>(), portrait = 0, cloud = 0, missing = 0
+        // Up to two rounds of the deck, so that every photo in the pool gets one try.
+        for _ in 0..<2 * pool.count where tried.count < pool.count {
+            guard gen == generation else { return }   // superseded: stop drawing from the deck
+            guard let p = deck.draw(from: pool, current: state.current) else { break }
+            guard tried.insert(p).inserted else { continue }
+            if skipPortrait, await Task.detached(operation: { Library.isPortrait(p) }).value { portrait += 1; continue }
+            switch await materialize(p) {
+            case .inCloud: cloud += 1
+            case .unavailable: missing += 1   // offline, deleted, not an image
+            case .ok(let url, let thumb):
+                // Photos has no size for some assets, so look at the copy too.
+                if skipPortrait, p.kind == .asset, Library.isPortrait(.file(url.path)) { portrait += 1; continue }
+                guard gen == generation else { return }
+                // A slow copy or download can finish after its source was unticked: pick again.
+                guard self.pool.contains(p) else { log("dropped \(p.id): no longer in the ticked sources"); return await advance(gen) }
+                if show(url, thumb, record: { state.push(p) }) { return }
+                problem = L("Could not set the wallpaper", "无法设置壁纸")
+                problemGen = gen
+                schedule()
+                onChange?()
+                return
+            }
         }
         guard gen == generation else { return }
-        schedule()   // nothing usable right now: hold the current photo and try again later
+        // Nothing usable right now: hold the current photo, say why, and try again later.
+        var why: [String] = []
+        if cloud > 0 { why.append(L("\(cloud) only in iCloud", "\(cloud) 张仅在 iCloud")) }
+        if portrait > 0 { why.append(L("\(portrait) portrait skipped", "\(portrait) 张竖幅已跳过")) }
+        if missing > 0 { why.append(L("\(missing) unavailable", "\(missing) 张不可用")) }
+        let hint = portrait > 0 || (cloud > 0 && !state.allowICloud)
+        problem = why.isEmpty ? nil : L("No usable photos: ", "没有可用照片：") + why.joined(separator: L(", ", "，"))
+            + (hint ? L(" (see Settings → General)", "（见 设置 → 通用）") : "")
+        problemGen = gen
+        log("nothing usable: \(problem ?? "empty pool")")
+        schedule()
+        onChange?()
     }
 
-    private func materialize(_ p: PhotoRef) async -> URL? {
-        let dir = cacheDir, net = state.allowICloud
-        return await Task.detached { await Library.materialize(p, in: dir, allowNetwork: net) }.value
+    private func materialize(_ p: PhotoRef) async -> Fetch {
+        await Library.materialize(p, in: cacheDir, allowNetwork: state.allowICloud)   // runs off the main actor
     }
 
-    private func commit(_ url: URL) {
+    /// Puts a photo on screen. `record` moves the history; it does not run if the wallpaper could
+    /// not be set on any screen, so a photo that never appeared is not recorded as shown.
+    @discardableResult
+    private func show(_ url: URL, _ thumb: CGImage, record: () -> Void) -> Bool {
+        guard Wallpaper.apply(url, fill: state.fill) else { return false }
+        record()
         log("show \(state.current?.id ?? "?") via \(url.lastPathComponent)")
         currentURL = url
-        Wallpaper.apply(url, fill: state.fill)
+        thumbnail = thumb
+        problem = nil
         schedule()
         pruneCache()
         onChange?()
+        return true
     }
 
     /// Called on Space change, wake and display change. Works while paused: it re-sets the
@@ -242,9 +373,19 @@ final class Coordinator: ObservableObject {
             timer?.invalidate()
             timer = nil
             nextFire = nil
+            state.nextChange = nil
             return
         }
         arm(Date().addingTimeInterval(state.interval))
+    }
+
+    /// After launch: honour the deadline saved before quitting, so long intervals ("Day") survive
+    /// restarts. Overdue: change once now. Otherwise wait for the remainder. No saved deadline
+    /// (first run, or it was paused): one full interval.
+    private func resumeTimer() {
+        guard !state.paused, !pool.isEmpty else { return }
+        guard let due = state.nextChange else { return schedule() }
+        if due <= Date() { schedule(); next() } else { arm(due) }
     }
 
     private func arm(_ fire: Date) {
@@ -255,6 +396,7 @@ final class Coordinator: ObservableObject {
         RunLoop.main.add(t, forMode: .common)
         timer = t
         nextFire = fire
+        state.nextChange = fire
     }
 
     /// Timers may not count time spent asleep, so after waking compare against the wall clock:
@@ -271,7 +413,11 @@ final class Coordinator: ObservableObject {
 
     func toggleStar() {
         guard let p = state.current else { return }
-        state.toggleStar(p)
+        var s = state
+        s.toggleStar(p)
+        // A bookmark lets the star follow the file when it is moved or renamed.
+        if p.kind == .file, s.isStarred(p) { s.starBookmarks[p.id] = try? URL(fileURLWithPath: p.id).bookmarkData() }
+        state = s
     }
 
     func reveal() {
@@ -292,21 +438,18 @@ final class Coordinator: ObservableObject {
 
     // MARK: Cache
 
-    /// Keeps only the copies of the photos in history, so the cache never exceeds 20 files.
-    private func pruneCache() {
-        let keep = Set(state.history.map(Library.cacheKey))
-        removeCache { !keep.contains($0) }
-    }
+    /// Keeps only the copies of the photos in history, so the cache never exceeds 20 photos.
+    private func pruneCache() { removeCache(keeping: Set(state.history.map(Library.cacheKey))) }
 
-    func clearCache() {
-        let keep = state.current.map(Library.cacheKey)
-        removeCache { $0 != keep }
-    }
+    func clearCache() { removeCache(keeping: Set(state.current.map { [Library.cacheKey($0)] } ?? [])) }
 
-    private func removeCache(where shouldRemove: (String) -> Bool) {
+    /// Of several copies of one photo (it was edited in place) only the latest and the one on screen stay.
+    private func removeCache(keeping keys: Set<String>) {
         let files = (try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)) ?? []
-        for f in files where shouldRemove(f.deletingPathExtension().lastPathComponent) {
-            try? FileManager.default.removeItem(at: f)
+        let latest = Dictionary(grouping: files, by: Library.cacheKey(of:)).compactMapValues(Library.newest)
+        for f in files {
+            let key = Library.cacheKey(of: f)
+            if !keys.contains(key) || (f != latest[key] && f.path != currentURL?.path) { try? FileManager.default.removeItem(at: f) }
         }
         refreshCacheSize()
     }
@@ -318,14 +461,21 @@ final class Coordinator: ObservableObject {
 
     // MARK: Hotkeys and login item
 
+    /// Returns the name of another Finch action that already uses this combination; then nothing changes.
+    func setHotkey(_ name: String, _ key: Hotkey) -> String? {
+        if let owner = state.hotkeyOwner(of: key, except: name) { return owner }
+        state.hotkeys[name] = key
+        return nil
+    }
+
     private func registerHotkeys() {
         let actions: [String: () -> Void] = [
-            "star": { [weak self] in self?.toggleStar() },
+            "star": { [weak self] in self?.toggleStar(); self?.onStarHotkey?() },
             "next": { [weak self] in self?.next() },
             "previous": { [weak self] in self?.previous() },
             "pause": { [weak self] in self?.togglePause() },
         ]
-        hotkeyConflicts = Hotkeys.shared.register(state.hotkeys.compactMap { name, key in
+        hotkeyConflicts = Hotkeys.shared.register(state.hotkeys.sorted { $0.key < $1.key }.compactMap { name, key in
             actions[name].map { (name, key, $0) }
         })
     }

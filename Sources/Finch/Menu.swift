@@ -26,6 +26,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let c: Coordinator
     private let openSettings: () -> Void
+    private var flash: String?   // symbol shown for a moment instead of the bird
 
     init(_ coordinator: Coordinator, openSettings: @escaping () -> Void) {
         c = coordinator
@@ -38,9 +39,19 @@ final class MenuController: NSObject, NSMenuDelegate {
         refreshIcon()
     }
 
+    /// The star shortcut changes nothing else on screen, so the icon shows the new state for a second.
+    func flashStar() {
+        guard let p = c.state.current else { return }
+        flash = c.state.isStarred(p) ? "star.fill" : "star.slash"
+        refreshIcon()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.flash = nil; self?.refreshIcon() }
+        }
+    }
+
     /// Dimmed while paused.
     func refreshIcon() {
-        let image = NSImage(systemSymbolName: "bird.fill", accessibilityDescription: "Finch")
+        let image = NSImage(systemSymbolName: flash ?? "bird.fill", accessibilityDescription: "Finch")
             ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "Finch")
         image?.isTemplate = true
         statusItem.button?.image = image
@@ -89,6 +100,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         let starItem = ActionItem(L("★ Starred", "★ 已标星"), checked: s.starredEnabled) { [c] in c.toggleStarred() }
         starItem.badge = NSMenuItemBadge(count: s.starred.count)
         sourceItems.append(starItem)
+        soloItems.append(ActionItem(L("All Sources", "全部来源")) { [c] in c.enableAll() })
+        soloItems.append(.separator())
         soloItems.append(ActionItem(L("★ Starred", "★ 已标星")) { [c] in c.solo(nil) })
         for source in s.sources {
             let item = ActionItem(title(for: source), checked: source.enabled) { [c] in c.toggle(source.id) }
@@ -139,6 +152,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         switch c.status[source.id] {
         case .offline: return name + L(" (offline)", "（离线）")
         case .denied: return name + L(" (no permission)", "（无权限）")
+        case .deleted: return name + L(" (album deleted)", "（相册已删除）")
         default: return name
         }
     }
@@ -150,6 +164,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     private func statusLine(hasPool: Bool) -> String {
+        if let problem = c.problem { return problem }
         if c.state.paused { return L("Paused", "已暂停") }
         guard hasPool, let fire = c.nextFire else { return L("No available photos", "没有可用来源") }
         let minutes = max(1, Int((fire.timeIntervalSinceNow / 60).rounded(.up)))
@@ -158,13 +173,14 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     private func headerView(current: PhotoRef?, hasPool: Bool) -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 70))
-        let thumb = NSImageView(frame: NSRect(x: 14, y: 8, width: 96, height: 54))
+        let extra: CGFloat = c.problem == nil ? 0 : 28   // the explanation wraps onto up to three lines
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 70 + extra))
+        let thumb = NSImageView(frame: NSRect(x: 14, y: 8 + extra, width: 96, height: 54))
         thumb.imageScaling = .scaleProportionallyUpOrDown
         thumb.wantsLayer = true
         thumb.layer?.cornerRadius = 4
         thumb.layer?.masksToBounds = true
-        thumb.image = c.currentURL.flatMap { Library.thumbnail($0, maxPixel: 320) }
+        thumb.image = c.thumbnail.map { NSImage(cgImage: $0, size: .zero) }
         view.addSubview(thumb)
 
         let lines: [(String, NSFont, NSColor)] = [
@@ -173,11 +189,13 @@ final class MenuController: NSObject, NSMenuDelegate {
             (statusLine(hasPool: hasPool), .menuFont(ofSize: 11), .secondaryLabelColor),
         ]
         for (i, line) in lines.enumerated() {
-            let label = NSTextField(labelWithString: line.0)
+            let wraps = i == 2 && extra > 0
+            let label = wraps ? NSTextField(wrappingLabelWithString: line.0) : NSTextField(labelWithString: line.0)
             label.font = line.1
             label.textColor = line.2
-            label.lineBreakMode = .byTruncatingMiddle
-            label.frame = NSRect(x: 120, y: 44 - CGFloat(i) * 18, width: 168, height: 17)
+            if !wraps { label.lineBreakMode = .byTruncatingMiddle }
+            label.frame = wraps ? NSRect(x: 120, y: 8, width: 168, height: 17 + extra)
+                : NSRect(x: 120, y: 44 - CGFloat(i) * 18 + extra, width: 168, height: 17)
             view.addSubview(label)
         }
         return view

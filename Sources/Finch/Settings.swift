@@ -16,7 +16,7 @@ struct SettingsView: View {
 
 private struct SourcesTab: View {
     @ObservedObject var c: Coordinator
-    @State private var albums: [(id: String, name: String)] = []
+    @State private var albums: [(id: String, name: String, count: Int)] = []
     @State private var pickingAlbum = false
     @State private var photosDenied = false
 
@@ -44,7 +44,9 @@ private struct SourcesTab: View {
                 }
                 Button(L("Add Photos Album…", "添加照片相册…")) {
                     Task {
-                        if await c.requestPhotos() { albums = Library.albums(); pickingAlbum = true } else { photosDenied = true }
+                        guard await c.requestPhotos() else { photosDenied = true; return }
+                        albums = await Task.detached { Library.albums() }.value
+                        pickingAlbum = true
                     }
                 }
                 Spacer()
@@ -59,8 +61,11 @@ private struct SourcesTab: View {
             VStack(alignment: .leading) {
                 Text(L("Choose an album", "选择相册")).font(.headline)
                 List(albums, id: \.id) { album in
-                    Button(album.name) { c.addAlbum(id: album.id, name: album.name); pickingAlbum = false }
-                        .buttonStyle(.plain)
+                    Button { c.addAlbum(id: album.id, name: album.name); pickingAlbum = false } label: {
+                        HStack { Text(album.name); Spacer(); Text("\(album.count)").foregroundStyle(.secondary) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 HStack { Spacer(); Button(L("Cancel", "取消")) { pickingAlbum = false } }
             }
@@ -79,6 +84,7 @@ private struct SourcesTab: View {
         case .ok: return L("\(c.index[source.id]?.count ?? 0) photos", "\(c.index[source.id]?.count ?? 0) 张")
         case .offline: return L("Offline", "离线")
         case .denied: return L("No permission", "无权限")
+        case .deleted: return L("Album deleted", "相册已删除")
         case nil: return L("Scanning…", "扫描中…")
         }
     }
@@ -98,10 +104,7 @@ private struct GeneralTab: View {
             Toggle(L("Download photos stored only in iCloud", "下载仅存于 iCloud 的照片"), isOn: $c.state.allowICloud)
 
             Section(L("Global shortcuts", "全局快捷键")) {
-                HotkeyRow(title: L("Star", "标星"), name: "star", c: c)
-                HotkeyRow(title: L("Next", "下一张"), name: "next", c: c)
-                HotkeyRow(title: L("Previous", "上一张"), name: "previous", c: c)
-                HotkeyRow(title: L("Pause / resume", "暂停 / 继续"), name: "pause", c: c)
+                ForEach(hotkeyTitles, id: \.name) { HotkeyRow(title: $0.title, name: $0.name, c: c) }
             }
             Section(L("Cache", "缓存")) {
                 LabeledContent(ByteCountFormatter.string(fromByteCount: Int64(c.cacheBytes), countStyle: .file)) {
@@ -113,24 +116,32 @@ private struct GeneralTab: View {
     }
 }
 
+private let hotkeyTitles: [(name: String, title: String)] = [
+    ("star", L("Star", "标星")), ("next", L("Next", "下一张")),
+    ("previous", L("Previous", "上一张")), ("pause", L("Pause / resume", "暂停 / 继续")),
+]
+
 /// Click, then press a key combination. Esc cancels.
 private struct HotkeyRow: View {
     let title: String
     let name: String
     @ObservedObject var c: Coordinator
     @State private var monitor: Any?
+    @State private var clash: String?   // title of the Finch action that already has the combination
 
     var body: some View {
         LabeledContent(title) {
             HStack {
-                if c.hotkeyConflicts.contains(name) {
+                if let clash {
+                    Text(L("Already used by “\(clash)”", "已被“\(clash)”使用")).font(.caption).foregroundStyle(.red)
+                } else if c.hotkeyConflicts.contains(name) {
                     Text(L("In use by another app", "已被其他应用占用")).font(.caption).foregroundStyle(.red)
                 }
                 Button(monitor != nil ? L("Press keys…", "请按键…") : (c.state.hotkeys[name]?.display ?? L("Not set", "未设置"))) {
                     monitor == nil ? start() : stop()
                 }
                 if c.state.hotkeys[name] != nil {
-                    Button { c.state.hotkeys[name] = nil } label: { Image(systemName: "xmark.circle") }
+                    Button { c.state.hotkeys[name] = nil; clash = nil } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(.borderless).help(L("Clear", "清除"))
                 }
             }
@@ -139,12 +150,14 @@ private struct HotkeyRow: View {
     }
 
     private func start() {
+        clash = nil
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == 53 { stop(); return nil }                          // Esc
             guard !mods.subtracting(.shift).isEmpty else { return nil }             // needs ⌘, ⌥ or ⌃
-            c.state.hotkeys[name] = Hotkey(keyCode: UInt32(event.keyCode), modifiers: mods.rawValue,
-                                           key: event.charactersIgnoringModifiers?.lowercased() ?? "")
+            let key = Hotkey(keyCode: UInt32(event.keyCode), modifiers: mods.rawValue,
+                             key: event.charactersIgnoringModifiers?.lowercased() ?? "")
+            clash = c.setHotkey(name, key).map { owner in hotkeyTitles.first { $0.name == owner }?.title ?? owner }
             stop()
             return nil
         }
