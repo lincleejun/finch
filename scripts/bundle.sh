@@ -65,8 +65,14 @@ echo '"Add to Finch Wallpapers" = "添加到 Finch 壁纸";' > "$APP/Contents/Re
 if command -v iconutil >/dev/null 2>&1; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"
   mkdir -p "$ICONSET" "$APP/Contents/Resources"
-  swift scripts/make-icon.swift "$ICONSET" && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" \
-    || echo "warning: could not make the app icon" >&2
+  {
+    swiftc -O scripts/make-icon.swift -o "$ICONSET/../make-icon"
+    for pt in 16 32 128 256 512; do
+      "$ICONSET/../make-icon" "$ICONSET/icon_${pt}x${pt}.png" "$pt"
+      "$ICONSET/../make-icon" "$ICONSET/icon_${pt}x${pt}@2x.png" "$((pt * 2))"
+    done
+    iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+  } || echo "warning: could not make the app icon" >&2
   rm -rf "$(dirname "$ICONSET")"
 fi
 

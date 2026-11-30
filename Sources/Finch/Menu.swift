@@ -40,6 +40,27 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     /// The star shortcut changes nothing else on screen, so the icon shows the new state for a second.
+    /// The menu bar mark, matching the app icon: a framed view with a sun and a line of hills.
+    private static let glyph: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.set()
+            let frame = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 2.75, width: 14.5, height: 12.5), xRadius: 3, yRadius: 3)
+            frame.lineWidth = 1.5
+            frame.stroke()
+            NSBezierPath(ovalIn: NSRect(x: 10, y: 9.5, width: 3.5, height: 3.5)).fill()
+            let hills = NSBezierPath()
+            hills.move(to: NSPoint(x: 2.5, y: 3.5))
+            hills.line(to: NSPoint(x: 2.5, y: 7.5))
+            hills.curve(to: NSPoint(x: 15.5, y: 6.5), controlPoint1: NSPoint(x: 7, y: 11), controlPoint2: NSPoint(x: 10.5, y: 4))
+            hills.line(to: NSPoint(x: 15.5, y: 3.5))
+            hills.close()
+            hills.fill()
+            return true
+        }
+        image.accessibilityDescription = "Finch"
+        return image
+    }()
+
     func flashStar() {
         guard let p = c.state.current else { return }
         flash = c.state.isStarred(p) ? "star.fill" : "star.slash"
@@ -51,9 +72,8 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     /// Dimmed while paused.
     func refreshIcon() {
-        let image = NSImage(systemSymbolName: flash ?? "photo.on.rectangle.angled", accessibilityDescription: "Finch")
-            ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "Finch")
-        image?.isTemplate = true
+        let image = flash.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: "Finch") } ?? Self.glyph
+        image.isTemplate = true
         statusItem.button?.image = image
         statusItem.button?.appearsDisabled = c.state.paused
     }
